@@ -1,0 +1,150 @@
+# immortal
+
+**NixOS on a USB drive that survives being unplugged.** Pull the system drive out of a running computer, and it waits instead of crashing. Plug the same drive back in, and it carries on where it was, with the same programs and windows open.
+
+> [!WARNING]
+> **This sits between your system and its drive. Read this part before you try it.**
+>
+> - **Make a backup first**, on another drive.
+> - **It has been used on one laptop.** There it survived five real pulls, the longest on record 7.4 seconds. Longer pulls (45 seconds) are only tested in a virtual machine.
+> - **Don't unplug on purpose.** This is for a loose cable or a bumped table, not a new way to use your computer.
+> - **Never use the drive in another computer while this one waits for it.** With btrfs that is noticed and refused. **With any other file system it is not noticed**, and carrying on could destroy your data.
+> - **If the computer loses power while it waits**, everything that wasn't saved is lost, as with any power cut.
+> - **Keep a way back**: a boot entry without it. [How](#a-way-back)
+
+## Why
+
+A system on a USB drive has one weak spot: the plug. If it slips out for half a second, Linux declares the disk dead. The file system turns read-only or fails, programs crash one after the other, and only a hard reset helps. The drive coming back doesn't change that, because it comes back as a *new* disk.
+
+## What you notice
+
+| | |
+|---|---|
+| The drive drops out | Caps Lock starts blinking, and you hear four seconds of beeps |
+| While it is out | Programs already in memory can go on. Whatever needs the drive freezes, often the desktop too |
+| The same drive returns | Everything carries on, and the light stops |
+| Another drive is plugged in | It is ignored |
+| Your drive was changed elsewhere (btrfs) | It is refused, and the light keeps blinking: hold the power button |
+
+## How it works, in short
+
+1. **A waiting layer.** The system isn't mounted from the drive itself but from `dm-multipath`, a part of Linux made for servers with several cables to one disk. If all paths are gone, it can hold every read and write until one returns. Here there is only one path: your USB cable.
+2. **A keeper in memory.** The programs that normally notice a new disk may be on the missing one. So a small script with the few tools it needs lives in RAM, and sees nothing of the drive.
+3. **Noticing at once.** It watches the USB port, not the disk. On a real enclosure the disk took 11 to 13 seconds to be declared gone; the port knows immediately.
+4. **Checking who returns.** Same serial number, same size, and on btrfs also: exactly the number of saves this computer made. One more, and somebody else wrote to it.
+5. **A flight recorder.** It notes which programs got stuck on what, so you can see why your desktop froze.
+
+[docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) has the details, and [docs/TESTING.md](docs/TESTING.md) what was tested and what wasn't.
+
+## What you need
+
+- **NixOS**, x86_64, with the systemd initrd (the default in current unstable), and a recent kernel.
+- **The system on a USB drive that shows up as `/dev/sdX`**, with a serial number of its own.
+- **btrfs** for the root file system, if you want the check for changes. Strongly recommended.
+- **PipeWire**, for the beeps only.
+
+Not tried: LUKS, LVM, RAID, swap on the drive, suspend and hibernation, and more than one system drive.
+
+## Install
+
+**1. Find your drive's ids.** Replace `sdX` with your system drive (`lsblk` shows which one that is):
+
+```console
+$ udevadm info /dev/sdX | sed -n 's/^E: ID_SERIAL=//p'                             # wwid
+$ udevadm info -a /dev/sdX | sed -n 's/.*ATTRS{serial}=="\(.*\)"/\1/p' | head -1   # serial
+$ lsblk -o NAME,FSTYPE,MOUNTPOINTS /dev/sdX                                       # partition numbers
+```
+
+Some cheap enclosures all have the same serial number, such as `0123456789AB`. The size and the btrfs check still help then, but be extra careful.
+
+**2. Add it to your flake:**
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.immortal.url = "github:snouwe6/immortal";
+
+  outputs = { nixpkgs, immortal, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        immortal.nixosModules.default
+        ({ lib, ... }: {
+          immortal = {
+            enable = true;
+            wwid = "Maker_Model_0123456789AB-0:0";
+            serial = "0123456789AB";
+            beepFor = 1000;       # your user number (`id -u`); leave it out for silence
+            partitions = {        # every mount point on this drive, and its partition
+              "/" = 2;
+              "/home" = 2;
+              "/nix" = 2;
+              "/boot" = 1;
+            };
+          };
+          # The way back: the same system on the plain drive, as its own boot entry.
+          specialisation.plain-drive.configuration.immortal.enable = lib.mkForce false;
+        })
+      ];
+    };
+  };
+}
+```
+
+List **every** mount point that is on this drive. One that is left out may find the drive already taken by the layer.
+
+**3. Rebuild with `nixos-rebuild boot` and restart.** The layer goes under the system at startup, so it can't be switched on while running.
+
+**4. Check it:**
+
+```console
+$ findmnt /              # should say /dev/mapper/system-part…
+$ immortal               # should say it is on
+$ immortal beep          # hear the alarm without pulling anything
+```
+
+### A way back
+
+If the system doesn't start, choose the `plain-drive` entry in the boot menu. Then set `immortal.enable = false`, rebuild and restart. Nothing on the drive itself is changed: no partition, no label, no file system.
+
+### Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `immortal.enable` | `false` | |
+| `immortal.wwid` | | The drive's id |
+| `immortal.serial` | | The serial number of the USB device |
+| `immortal.partitions` | | Mount points, and the partition of each |
+| `immortal.beepFor` | `null` | Number of the user through whose speakers it beeps |
+| `immortal.sound` | `pkgs.pipewire` | PipeWire; set it if your desktop runs another version |
+| `immortal.package` | `pkgs.multipath-tools` | |
+
+## The `immortal` command
+
+```console
+$ immortal                 # is it on, and what happened lately
+$ immortal report          # who got stuck during the last pull, and on what
+$ immortal reports         # all of them; the last 20 are kept
+```
+
+The reports are in `/var/log/immortal`. They name programs and the files those were waiting for, so read one before you share it. Nothing is sent anywhere.
+
+## Tests
+
+```console
+$ nix flake check -L
+```
+
+This starts a whole system from a virtual USB drive and pulls it out while a program is writing: for 6 and 45 seconds, six times in a row, with a stranger's drive in its place, and finally with a drive that was changed meanwhile.
+
+## Where the idea comes from
+
+- [**replugd**](https://github.com/Indra55/replugd) does the same for Arch Linux, in Rust, and came first. Immortal follows the same idea; the code is its own.
+- `dm-multipath` and [multipath-tools](https://github.com/opensvc/multipath-tools) do the holding.
+
+The [timeline](docs/TIMELINE.md) tells how it came to be. Its sister project is [ram-tender](https://github.com/snouwe6/ram-tender), which makes the same slow USB drive feel fast.
+
+## Licence
+
+[MIT](LICENSE). As it says there: no warranty. Make that backup.
