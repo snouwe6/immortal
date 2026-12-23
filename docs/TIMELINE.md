@@ -21,5 +21,10 @@ How this came to be. It grew inside a private NixOS configuration; the times are
 | 13:35 | A mistake found and fixed: it had put its layer on *every* USB drive that was plugged in at startup. Now only on the system drive, and a test for it |
 | Afternoon | Published here |
 | Afternoon | An outside review. Two of its findings about the detector are real and fixed: not being able to read the port counted as a pull, and so did a failed question to the layer |
+| About 14:42 | A pull that doesn't end well: the drive never comes back into use, and the laptop is restarted. No report, cause unknown; no files damaged |
+| 15:52 | An accidental pull of 8.5 seconds during a backup. The backup carries on |
+| 15:53 | The first move to another port on purpose: 6.2 seconds |
+| 15:56 | One more pull, 7.6 seconds, during the same backup |
+| Afternoon | Every pull gets a timeline of its own, with the ports and speeds; `immortal history` and `immortal move` |
 
 What comes next is in the [roadmap](ROADMAP.md).

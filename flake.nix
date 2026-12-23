@@ -10,7 +10,7 @@
 
     # How it decides that the drive is out, against a make-believe /sys.
     checks.x86_64-linux.detector = pkgs.runCommand "immortal-detector" { } ''
-      ${pkgs.pkgsStatic.busybox}/bin/busybox sh ${./tests/detector.sh} ${./tools/immortal.sh}
+      ${pkgs.pkgsStatic.busybox}/bin/busybox sh ${./tests/detector.sh} ${./tools/immortal.sh} ${./tools/one-pull.awk}
       touch $out
     '';
 

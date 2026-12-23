@@ -104,10 +104,23 @@ let
         [ -n "$name" ] || { echo "No pulls recorded yet."; exit; }
         exec ''${PAGER:-less} "$reports/$name" ;;
       reports) ls -1 $reports 2>/dev/null ;;
+      history) # one line for each pull
+        for f in $reports/*.txt; do
+          [ -e "$f" ] || { echo "No pulls recorded yet."; break; }
+          read -r first <"$f"
+          at=$(basename "$f" .txt); time=''${at#*_}
+          echo "''${at%_*} ''${time//-/:}  ''${first#Summary: }"
+        done ;;
+      move) # before moving the cable on purpose
+        systemctl is-active -q immortal || { echo "Immortal is OFF. Don't unplug the drive."; exit 1; }
+        echo "Saving everything to the drive..."
+        sync
+        echo "Saved. Now move the cable to the other port, within a minute or so."
+        echo "Caps Lock blinks until the drive is back. Afterwards: immortal history" ;;
       beep) # hear the alarm without pulling anything
         export PIPEWIRE_MODULE_DIR=${beepFiles} SPA_PLUGIN_DIR=${beepFiles} PIPEWIRE_CONFIG_DIR=${beepFiles}
         exec ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 --library-path ${beepFiles} ${beepFiles}/immortal-beep ;;
-      *) echo "usage: immortal [status | report [name] | reports | beep]"; exit 2 ;;
+      *) echo "usage: immortal [status | move | history | report [name] | reports | beep]"; exit 2 ;;
     esac
   '';
   btrfsPartition = lib.optionalString (config.fileSystems."/".fsType == "btrfs") (toString cfg.partitions."/");
@@ -202,7 +215,7 @@ in
     # The recorder's report starts out in memory; keep it once the drive is back.
     systemd.paths.immortal-report = {
       wantedBy = [ "multi-user.target" ];
-      pathConfig.PathChanged = "/run/immortal/flight/report.txt";
+      pathConfig.PathExistsGlob = "/run/immortal/flight/*/summary.txt";
     };
 
     systemd.services = lib.mkMerge [
@@ -223,9 +236,29 @@ in
           script = ''
             mkdir -p /var/log/immortal
             cd /var/log/immortal
-            began=$(sed -n '1s/.*@\([0-9]*\),.*/\1/p' /run/immortal/flight/report.txt)
-            # The recorder doesn't know the time zone.
-            sed "1s/@$began/$(date -d "@$began" '+%F %T')/" /run/immortal/flight/report.txt >"$(date -d "@$began" +%F_%H-%M-%S).txt"
+            for notes in /run/immortal/flight/*/; do
+              [ -s "$notes/summary.txt" ] || continue # still out
+              began=$(cat "$notes/began")
+              # The recorder watches for two more seconds, to see everything wake up.
+              for try in $(seq 80); do [ -s "$notes/report.txt" ] && break; sleep 0.1; done
+              ${config.systemd.package}/bin/journalctl -k -o short-monotonic --no-hostname --no-pager --since "@$((began - 2))" >"$notes/around.txt" || true
+              ${pkgs.gawk}/bin/awk -v last="$(cat "$notes/back.txt")" -v took="$(${pkgs.gawk}/bin/awk '/the layer carries on/ { print $1 }' "$notes/events.txt")" -f ${../tools/one-pull.awk} "$notes/around.txt" >"$notes/kernel.txt"
+              {
+                echo "Summary: $(cat "$notes/summary.txt")"
+                printf '\nWhat happened, in seconds since it was noticed:\n'
+                cat "$notes/events.txt"
+                printf '\nWhat the kernel said about USB and the drive:\n'
+                # Not every single read that was cut off, only how many.
+                ${pkgs.gnugrep}/bin/grep -E ' usb [0-9]|usb-storage|uas|immortal:|multipath|BTRFS|Attached SCSI' "$notes/kernel.txt" | ${pkgs.gnugrep}/bin/grep -vE 'tag#|SerialNumber:' | tail -n 60 || true
+                echo "Reads and writes that were cut off, and tried again: $(${pkgs.gnugrep}/bin/grep -c 'I/O error, dev sd' "$notes/kernel.txt" || true)"
+                printf '\nWho had to wait. '
+                # The recorder doesn't know the time zone.
+                if [ -s "$notes/report.txt" ]; then sed "1s/@[0-9]*/$(date -d "@$began" '+%F %T')/" "$notes/report.txt"; else echo "Not recorded."; fi
+              } >"$notes/whole.txt"
+              name=$(date -d "@$began" +%F_%H-%M-%S)
+              cp "$notes/whole.txt" "$name.new" && mv "$name.new" "$name.txt"
+              rm -r "$notes"
+            done
             ls -1 | head -n -20 | while read -r old; do rm -- "$old"; done
           '';
         };

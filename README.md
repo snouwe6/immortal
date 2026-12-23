@@ -6,8 +6,8 @@
 > **This sits between your system and its drive. Read this part before you try it.**
 >
 > - **Make a backup first**, on another drive.
-> - **It has been used on one laptop.** There it survived five real pulls, the longest on record 7.4 seconds. Longer pulls (45 seconds) are only tested in a virtual machine.
-> - **Don't unplug on purpose.** This is for a loose cable or a bumped table, not a new way to use your computer.
+> - **It has been used on one laptop.** There it survived eight real pulls, the longest on record 8.5 seconds. One pull did end in a restart, for reasons that aren't known: the drive never came back into use, and that time left no report. Longer pulls (45 seconds) are only tested in a virtual machine.
+> - **Made for accidents.** You can also [move the drive to another port](#moving-the-drive-to-another-port), but shutting down first is still the safest way.
 > - **Never use the drive in another computer while this one waits for it.** With btrfs that is noticed and refused. **With any other file system it is not noticed**, and carrying on could destroy your data.
 > - **If the computer loses power while it waits**, everything that wasn't saved is lost, as with any power cut.
 > - **Keep a way back**: a boot entry without it. [How](#a-way-back)
@@ -120,11 +120,27 @@ If the system doesn't start, choose the `plain-drive` entry in the boot menu. Th
 | `immortal.sound` | `pkgs.pipewire` | PipeWire; set it if your desktop runs another version |
 | `immortal.package` | `pkgs.multipath-tools` | |
 
+## Moving the drive to another port
+
+```console
+$ immortal move            # saves everything to the drive, then tells you to go ahead
+```
+
+Then move the cable. Caps Lock blinks until the drive is back, and the desktop may freeze meanwhile. Don't wait long: everything new has to fit in memory. Afterwards, `immortal history` says how it went:
+
+```
+2026-12-23 15:53:09  out for 6.2 s, moved from port 3-4 to 3-2, 480 Mbit/s, sda -> sda
+```
+
+If the speed changed, it says so: `480 -> 10000 Mbit/s`. That is also a quick way to see whether a port or cable is a fast one.
+
 ## The `immortal` command
 
 ```console
 $ immortal                 # is it on, and what happened lately
-$ immortal report          # who got stuck during the last pull, and on what
+$ immortal history         # one line for each pull
+$ immortal report          # everything about the last pull: each step, the kernel's messages, who had to wait
+$ immortal move            # before moving the cable on purpose
 $ immortal reports         # all of them; the last 20 are kept
 ```
 

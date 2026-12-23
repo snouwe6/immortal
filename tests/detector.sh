@@ -1,7 +1,7 @@
 # Tests for how tools/immortal.sh decides that the drive is out, against a make-believe
 # /sys laid out like the real one. Needs no admin rights and touches no drive:
-#   SHELL-TO-USE tests/detector.sh PATH-TO-immortal.sh
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
+#   SHELL-TO-USE tests/detector.sh PATH-TO-immortal.sh PATH-TO-one-pull.awk
+ONE_PULL=$2; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 sed '/^# Waiting on a pipe/,$d' "$1" >"$T/parts.sh" # the functions, without the loop that uses them
 . "$T/parts.sh"
 is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: wanted '$3', got '$2'"; bad=1; fi; }
@@ -44,4 +44,29 @@ is "the status can't be read" "$(answer "$table" fail)" unknown
 is "an empty status" "$(answer "$table" "")" unknown
 is "a table that makes no sense" "$(answer "nonsense" "0 1000 multipath 2 0 0 0 1 1 A 0 1 2 8:0 A 0 0 1")" unknown
 is "a status that makes no sense" "$(answer "$table" "device-mapper: something went wrong")" unknown
+
+# The course of a pull, for the report.
+notes=$T; events=; now() { up=12345; }; out=12000
+event "one thing"; event "another"; event "one thing"
+is "each event once, with its time" "$(cat "$T/events.txt")" "    3.45 s  one thing
+    3.45 s  another"
+plug; echo 480 >"$usb/speed"; whereabouts; is "where the drive is, and how fast" "$spot $speed" "3-4 480"
+usb=; whereabouts; is "a drive whose port isn't known" "$spot $speed" "unknown unknown"
+
+# Pulls that follow each other closely: each report has only its own messages.
+cat >"$T/kernel" <<'LOG'
+[   10.500000] kernel: usb 2-1: USB disconnect
+[   10.600000] immortal: waiting for the drive
+[   12.000000] immortal: back on sda after 1.4 s (same port 2-1, 480 Mbit/s)
+[   12.900000] kernel: usb 2-1: USB disconnect
+[   13.000000] immortal: waiting for the drive
+[   15.700000] immortal: back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)
+[   16.000000] kernel: usb 2-3: USB disconnect
+LOG
+one() { awk -v last="$1" -v took="$2" -f "$ONE_PULL" "$T/kernel" | awk '{ printf "%s ", $1 }'; }
+is "the first of two close pulls" "$(one "back on sda after 1.4 s (same port 2-1, 480 Mbit/s)" 1.4)" "-0.10 0.00 1.40 "
+is "the second of two close pulls" "$(one "back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)" 2.7)" "-0.10 0.00 2.70 "
+sed -i 's/^\[   15.700000\]/[   15.500000]/' "$T/kernel" # by the kernel's clock it took less
+is "two clocks that don't run equally fast" "$(one "back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)" 2.7)" "-0.11 0.00 2.70 "
+is "a pull whose end is missing says so" "$(one "back on sdb after 9.9 s" 9.9)" "(the kernel: "
 exit $bad

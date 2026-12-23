@@ -56,10 +56,23 @@ lingers() { # is the pulled disk still there, not yet given up by its driver?
     read -r seq <"$disk/diskseq" && [ "$seq" = "$our_seq" ]
 } 2>/dev/null
 
+# The course of one pull, in memory: seconds since it was noticed, and what happened.
+# The same line isn't written twice, since most of this runs ten times a second.
+event() {
+  case $events in *"|$*|"*) return ;; esac
+  events="$events|$*|"
+  now
+  printf '%5d.%02d s  %s\n' $(((up - out) / 100)) $(((up - out) % 100)) "$*" >>"$notes/events.txt"
+}
+whereabouts() { # of $disk: sets $spot and $speed, for the report
+  spot=${usb##*/} speed=
+  [ -z "$usb" ] || read -r speed <"$usb/speed"
+  spot=${spot:-unknown} speed=${speed:-unknown}
+} 2>/dev/null
+
 record() { # note who gets stuck, and on what; like the alarm, it holds nothing up
   [ -x "$K/immortal-recorder" ] || return
-  "$K/busybox" mkdir -p "$K/flight"
-  "$K/immortal-recorder" "$K/flight" &
+  "$K/immortal-recorder" "$notes" &
   recorder=$!
 }
 
@@ -69,12 +82,13 @@ find_drive() { # the disk with our serial number and size, but not the one that 
     [ -r "$disk/device/state" ] && read -r state <"$disk/device/state" && [ "$state" = running ] || continue
     [ -z "$gone_seq" ] || { read -r seq <"$disk/diskseq" && [ "$seq" != "$gone_seq" ]; } || continue
     read -r sectors <"$disk/size"
-    [ "$sectors" = "$size" ] || continue
+    [ "$sectors" = "$size" ] || { event "${disk##*/}: another drive, its size is different"; continue; }
     at=$(cd -P "$disk/device" && pwd -P)
     while [ "$at" != /sys ] && [ -n "$at" ]; do
       if [ -r "$at/idVendor" ]; then # the USB device itself
         read -r serial <"$at/serial"
         [ "$serial" = "$1" ] && read -r number <"$disk/dev" && return 0
+        event "${disk##*/}: another drive, its serial number is different"
         break
       fi
       at=${at%/*}
@@ -136,7 +150,7 @@ alarm() { # "$@" as given to this script: four seconds of beeps; it can fail, or
 [ -p "$K/tick" ] || "$K/busybox" mkfifo "$K/tick"
 exec 9<>"$K/tick"
 
-out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0
+notes= events= spot= speed= name= out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0
 while :; do
   if [ -z "$out" ]; then
     read -r -t 0.5 -u 9 _
@@ -156,13 +170,20 @@ while :; do
     if [ "$noticed" = "the layer" ] && [ "$path" = online ]; then
       the_disk "$1"
       find_port
+      whereabouts
+      name=${disk##*/}
       [ -z "$3" ] || [ -n "$ours" ] || note_save "$3" || continue
       read -r our_seq <"$disk/diskseq" && quiet=20
       continue
     fi
     now
-    out=$up leaving=1
+    out=$up leaving=1 events= from=$spot was=$speed old_name=$name
     light 1
+    # A folder for each pull: the next one may come before this one is saved.
+    notes=$K/flight/$out
+    "$K/busybox" mkdir -p "$notes"
+    "$K/busybox" date +%s >"$notes/began"
+    event "noticed by $noticed: $old_name in port $from is gone"
     record
     alarm "$@"
     waiting="waiting for the drive (noticed by $noticed)"
@@ -185,19 +206,34 @@ while :; do
     unplugged && gone_seq=$our_seq port=
     [ -s "$K/let-go" ] || continue
     leaving=
+    event "let go of the old disk; everything waits in the layer"
   elif unplugged; then
     gone_seq=$our_seq port=
   fi
   find_drive "$2" || { say "$waiting"; continue; }
+  event "${disk##*/}: the same serial number and size"
   unchanged "$3"
   case $? in
-    1) say "NOT reconnecting: the drive was changed elsewhere (save $theirs, expected $expected)"; continue ;;
-    2) continue ;;
+    1) event "REFUSED: changed elsewhere (save $theirs, expected $expected)"
+      say "NOT reconnecting: the drive was changed elsewhere (save $theirs, expected $expected)"; continue ;;
+    2) event "its save number can't be read yet"; continue ;;
   esac
+  if [ -n "$3" ]; then event "not changed meanwhile: save $theirs, as expected"; else event "NOT checked for changes: that needs btrfs"; fi
   for cache in "$disk"/device/scsi_disk/*/cache_type; do echo "write through" >"$cache"; done
-  swap_table "$1" "1 1 service-time 0 1 1 $number 1" || continue
+  for cache in "$disk"/device/scsi_disk/*/cache_type; do read -r mode <"$cache" && event "write cache: $mode"; done
+  swap_table "$1" "1 1 service-time 0 1 1 $number 1" || { event "the layer didn't take the disk; trying again"; continue; }
+  event "the layer carries on with ${disk##*/}"
+  find_port
+  whereabouts
+  name=${disk##*/}
   now
-  say "back on ${disk##*/} after $(((up - out) / 100)) s"
+  took=$(((up - out) / 100)).$(((up - out) % 100 / 10))
+  if [ "$from" = "$spot" ]; then moved="same port $spot"; else moved="moved from port $from to $spot"; fi
+  if [ "$was" = "$speed" ]; then moved="$moved, $speed Mbit/s"; else moved="$moved, $was -> $speed Mbit/s"; fi
+  back="back on $name after $took s ($moved)"
+  echo "$back" >"$notes/back.txt"
+  echo "out for $took s, $moved, $old_name -> $name" >"$notes/summary.txt" # with this the folder is ready to be saved
+  say "$back"
   [ -z "$beep" ] || kill "$beep" 2>/dev/null
   [ -z "$recorder" ] || kill "$recorder" 2>/dev/null # it writes its report now
   light 0

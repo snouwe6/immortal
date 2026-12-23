@@ -141,9 +141,21 @@ pkgs.testers.runNixOSTest {
         print("PULL noticed by", signals)
         assert signals and all("the USB port" in s for s in signals), "it was not the USB port that told"
         assert max(delays) < 1
-        machine.wait_until_succeeds("ls /var/log/immortal/*.txt", timeout=30)
+        machine.wait_until_succeeds("[ $(ls /var/log/immortal/*.txt | wc -l) = 2 ]", timeout=30) # one for each pull
         report = machine.succeed("tail -n +1 /var/log/immortal/*.txt")
         print("REPORT", report)
+        each = machine.succeed("grep -c 'immortal: back on' /var/log/immortal/*.txt").split()
+        assert len(each) == 2 and all(line.endswith(":1") for line in each), f"a report has another pull in it: {each}"
+        assert report.count("stuck at") == 2 and "Not recorded" not in report, "the recorder is missing from a report"
+        unplugged = [float(line.split()[0]) for line in report.split("\n") if "USB disconnect" in line]
+        print("PULL unplugged, seconds before it was noticed:", unplugged)
+        assert len(unplugged) == 2 and all(-1 < t <= 0.2 for t in unplugged), "the kernel's times are wrong"
+        history = machine.succeed("immortal history")
+        print("PULL history:", history)
+        assert history.count("moved from port") == 2 and "sda -> sda" in history and "Mbit/s" in history, "no summary"
+        for words in ("noticed by the USB port", "let go of the old disk", "not changed meanwhile", "the layer carries on", "USB disconnect"):
+            assert words in report, f"the report doesn't say: {words}"
+        assert "Saved." in machine.succeed("immortal move")
         assert "/home/data" in report or "/root/sums" in report, "the writer is not in the report"
 
         # It gets its name back, and the keeper can't even see the drive's files.

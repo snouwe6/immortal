@@ -2,7 +2,7 @@
 
 ## Deciding that the drive is out
 
-[`tests/detector.sh`](../tests/detector.sh) runs the keeper's own functions against a make-believe `/sys`: 25 checks. Only a confirmed empty port, or a hub that is gone with the drive, counts as a pull. Suspended, unknown, empty or unreadable does not. The same goes for the layer: a question it doesn't answer is "unknown", not "gone".
+[`tests/detector.sh`](../tests/detector.sh) runs the keeper's own functions against a make-believe `/sys`, and sorts the kernel's messages by pull: 32 checks. Only a confirmed empty port, or a hub that is gone with the drive, counts as a pull. Suspended, unknown, empty or unreadable does not. The same goes for the layer: a question it doesn't answer is "unknown", not "gone".
 
 ## In a virtual machine
 
@@ -15,27 +15,32 @@ The test in [`tests/immortal.nix`](../tests/immortal.nix) builds a complete NixO
 | New programs after a pull | They start |
 | Noticing the pull | Within a second, and by the USB port |
 | The recorder | Names the program that was writing |
+| The reports | One for each pull, with only its own messages, the right times, the ports and the speeds |
 | The name | The drive is `sda` again |
 | Six pulls in a row, seconds apart | It carries on |
 | A stranger's drive of the same size, while waiting | It is ignored |
 | At the end | Every block matches its checksum; `btrfs scrub` and the kernel log show no errors |
 | A drive with a changed btrfs generation | It is refused |
 
-The last run, on 23 December 2026, after the detector was made stricter: everything passed. The two pulls that were timed were noticed by the USB port after 0.04 and 0.22 seconds, nothing was written while the drive was out, and all 184 blocks were intact afterwards. The run before that: 0.5 and 0.1 seconds. An earlier version was also left without its drive for 4 minutes, and carried on.
+The last run, on 23 December 2026, after the reports were extended: everything passed. The two pulls that were timed were noticed by the USB port after 0.07 and 0.32 seconds, nothing was written while the drive was out, and all 116 blocks were intact afterwards. Runs before that: 0.04 to 0.5 seconds. An earlier version was also left without its drive for 4 minutes, and carried on.
 
 ## On a real laptop
 
 One laptop, with an SSD in a USB enclosure (uas, 480 Mbit/s):
 
-- **Five real pulls**, all with versions from before the detector was made stricter. The system carried on each time. Before this existed, the same thing crashed it.
+- **Eight real pulls that worked**, all with versions from before the detector was made stricter. Before this existed, the same thing crashed the system.
+- **One that didn't**, on 23 December 2026: after a pull with a failing cable the drive never came back into use, and the laptop had to be restarted. There is no report of it, so the cause isn't known. Afterwards every file matched its checksum (`btrfs scrub`).
 - The first took about 6 seconds: the drive was back in use half a second after Linux saw it.
 - With the first version it took **11 to 13 seconds** before the pull was noticed. That is why it now watches the port.
-- The last two were recorded in detail, at **7.4 and 2.2 seconds**. The recorder named a chat program waiting for its cache, and a scheduler service waiting for its own code.
+- Five were recorded in detail: **7.4, 2.2, 8.5, 6.2 and 7.6 seconds**. The recorder named a chat program waiting for its cache, and a scheduler service waiting for its own code.
+- **8.5 seconds, by accident, in the middle of a backup.** The kernel needed several tries to recognise the drive. The backup went on with the file it was reading.
+- **6.2 seconds, on purpose, to another port** (3-4 to 3-2). Noticed after 0.06 seconds, back as `sda`, no btrfs errors.
+- **7.6 seconds, during a backup again**, in the same port. The kernel reported USB transfer errors just before (`status -71`). Afterwards the finished backup was compared with the laptop by checksum: only files that had been changed since were different.
 
 ## Not tested
 
 - The stricter detector during a real pull. On the laptop it was only checked that it finds the right port and reads it correctly.
-- A real pull of more than a few seconds with the current version. In two of the five the drive came back as `sdb` instead of `sda`, which did no harm. That was changed afterwards; the last change is only confirmed in the virtual machine.
+- A real pull of more than 10 seconds. Early on, the drive came back as `sdb` instead of `sda` twice, which did no harm; since the last change to that, it was `sda` both times.
 - Other enclosures, hubs and USB controllers. A virtual drive disappears cleanly; a real one can take its time.
 - An enclosure that loses writes it had confirmed.
 - Suspend, hibernation, LUKS, LVM, and swap on the drive.

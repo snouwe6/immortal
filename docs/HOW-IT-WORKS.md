@@ -91,4 +91,8 @@ systemd restarts a service that gives no sign of life for three minutes. During 
 
 [`tools/immortal-recorder.c`](../tools/immortal-recorder.c) runs only while the drive is out. It is one static program that reads `/proc`: which threads are stuck, since when, and in which file or piece of code. Its report starts out in memory and is saved to `/var/log/immortal` when the drive is back.
 
+The keeper adds its own steps, each with its time: which signal noticed the pull, when the old disk was let go, every candidate and why it was taken or refused, the save number, the write cache, and the port and speed before and after. Then come the kernel's messages about USB, on the same time scale (by the kernel's clock, since the log service is stuck during a pull too), where failed attempts to recognise the drive show up, and the number of reads and writes that were cut off. Serial numbers are left out.
+
+**If the drive never comes back, there is no report:** it is in memory, and there is nowhere to save it.
+
 It is there to answer the next question: what would have to be kept in memory for the desktop to stay usable?
