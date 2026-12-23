@@ -137,6 +137,9 @@ pkgs.testers.runNixOSTest {
         times = machine.succeed("dmesg | grep -E 'USB disconnect|immortal: waiting' | sed 's/^\\[ *//; s/\\].*//' | tail -n +2") .split() # the first one is the guest
         delays = [float(b) - float(a) for a, b in zip(times[::2], times[1::2])]
         print("PULL noticed after", delays)
+        signals = machine.succeed("dmesg | grep -o 'noticed by .*)'").split("\n")[:-1]
+        print("PULL noticed by", signals)
+        assert signals and all("the USB port" in s for s in signals), "it was not the USB port that told"
         assert max(delays) < 1
         machine.wait_until_succeeds("ls /var/log/immortal/*.txt", timeout=30)
         report = machine.succeed("tail -n +1 /var/log/immortal/*.txt")

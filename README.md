@@ -136,14 +136,14 @@ The reports are in `/var/log/immortal`. They name programs and the files those w
 $ nix flake check -L
 ```
 
-This starts a whole system from a virtual USB drive and pulls it out while a program is writing: for 6 and 45 seconds, six times in a row, with a stranger's drive in its place, and finally with a drive that was changed meanwhile.
+`detector` checks how it decides that the drive is out, against a make-believe `/sys`. `immortal` starts a whole system from a virtual USB drive and pulls it out while a program is writing: for 6 and 45 seconds, six times in a row, with a stranger's drive in its place, and finally with a drive that was changed meanwhile.
 
 ## Where the idea comes from
 
 - [**replugd**](https://github.com/Indra55/replugd) does the same for Arch Linux, in Rust, and came first. Immortal follows the same idea; the code is its own.
 - `dm-multipath` and [multipath-tools](https://github.com/opensvc/multipath-tools) do the holding.
 
-The [timeline](docs/TIMELINE.md) tells how it came to be. Its sister project is [ram-tender](https://github.com/snouwe6/ram-tender), which makes the same slow USB drive feel fast.
+The [timeline](docs/TIMELINE.md) tells how it came to be, and the [roadmap](docs/ROADMAP.md) what comes next. Its sister project is [ram-tender](https://github.com/snouwe6/ram-tender), which makes the same slow USB drive feel fast.
 
 ## Licence
 

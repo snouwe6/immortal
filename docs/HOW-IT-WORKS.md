@@ -35,7 +35,11 @@ It looks twice a second. That is a glance at a few files in `/sys`; only every t
 
 ## The drive drops out
 
-It watches the state of the USB port. When that says "not attached":
+It watches the state of the USB port, `…/usb3/3-4/port/state` for example: a link from the device to its port, which belongs to the hub. The kernel prints `not attached` there. (Its documentation spells it `not-attached`; both count.)
+
+Not being able to tell is not a pull. If the port can't be read or says something unknown, it asks the layer whether its path still works. If the layer can't be asked either, it does nothing but try again. When a whole hub is pulled, the port and the device disappear together, and that does count.
+
+The kernel log says which of the two noticed: `noticed by the USB port` or `noticed by the layer`. Then:
 
 1. Caps Lock goes on, and the recorder and the alarm start.
 2. The layer is told that the path is dead, so nothing new goes to the old disk.

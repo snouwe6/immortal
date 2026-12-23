@@ -13,33 +13,42 @@ layer() { load "$K/lib" "$K/dmsetup" "$@"; }
 say() { [ "$*" = "$said" ] || echo "<4>immortal: $*" >/dev/kmsg; said=$*; }
 light() { for led in /sys/class/leds/*::capslock/brightness; do [ -w "$led" ] && echo "$1" >"$led"; done; }
 
-attached() { # does the layer have a disk that works? (its status says "8:0 A", or F)
-  table=$(layer table "$1") || return 0
+# Does the layer have a disk that works? (Its status says "8:0 A", or F.) Sets $path to
+# online or none, or to unknown when it can't be asked: that is no reason to act.
+layer_state() {
+  path=unknown
+  table=$(layer table "$1") && status=$(layer status "$1") || return
+  case $table in "0 "[0-9]*" multipath "*) ;; *) return ;; esac
+  case $status in "0 "[0-9]*" multipath "*) ;; *) return ;; esac
   size=${table#* } size=${size%% *}
-  last=
-  for word in $(layer status "$1"); do
-    case $last in [0-9]*:[0-9]*) [ "$word" = A ] && return 0 ;; esac
+  path=none last=
+  for word in $status; do
+    case $last in [0-9]*:[0-9]*) [ "$word" != A ] || path=online ;; esac
     last=$word
   done
-  return 1
 }
 
 # The USB port knows at once that the drive is out. The disk only follows when its
 # driver has cleaned up, which took 11 to 13 seconds with a real enclosure.
-find_port() { # $disk's port: sets $port, empty if the kernel doesn't tell
-  port= at=$(cd -P "$disk/device" && pwd -P)
+find_port() { # $disk's port: sets $port, empty if the kernel doesn't tell, and $usb, the device in it
+  port= usb= at=$(cd -P "$disk/device" && pwd -P)
   while [ "$at" != /sys ] && [ -n "$at" ]; do
     if [ -r "$at/idVendor" ]; then
+      usb=$at
       [ -r "$at/port/state" ] && port=$(cd -P "$at/port" && pwd -P)
       return
     fi
     at=${at%/*}
   done
 }
-unplugged() { # a port that is gone itself (its hub was pulled) counts too
+unplugged() { # only when the kernel says so; not being able to tell is not a pull
   [ -n "$port" ] || return 1
-  read -r link <"$port/state" || return 0
-  [ "$link" = "not attached" ]
+  if read -r link <"$port/state"; then
+    # The kernel prints a space; its documentation has a hyphen.
+    [ "$link" = "not attached" ] || [ "$link" = "not-attached" ]
+  else # its hub was pulled: then the port and the device are both gone
+    [ ! -e "$port" ] && [ ! -e "$usb" ]
+  fi
 } 2>/dev/null
 
 lingers() { # is the pulled disk still there, not yet given up by its driver?
@@ -127,7 +136,7 @@ alarm() { # "$@" as given to this script: four seconds of beeps; it can fail, or
 [ -p "$K/tick" ] || "$K/busybox" mkfifo "$K/tick"
 exec 9<>"$K/tick"
 
-out= ours= disk= port= beep= recorder= leaving= gone_seq= our_seq= quiet=0
+out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0
 while :; do
   if [ -z "$out" ]; then
     read -r -t 0.5 -u 9 _
@@ -137,7 +146,14 @@ while :; do
       continue
     fi
     quiet=0
-    if ! unplugged && attached "$1"; then
+    if unplugged; then
+      noticed="the USB port"
+    else
+      layer_state "$1"
+      [ "$path" != unknown ] || { say "can't ask the layer how the drive is; trying again"; continue; }
+      noticed="the layer"
+    fi
+    if [ "$noticed" = "the layer" ] && [ "$path" = online ]; then
       the_disk "$1"
       find_port
       [ -z "$3" ] || [ -n "$ours" ] || note_save "$3" || continue
@@ -149,7 +165,8 @@ while :; do
     light 1
     record
     alarm "$@"
-    say "waiting for the drive"
+    waiting="waiting for the drive (noticed by $noticed)"
+    say "$waiting"
     # Nothing new goes to the dead disk; it waits in the layer instead.
     [ -z "$disk" ] || { read -r old <"$disk/dev" && layer message "$1" 0 "fail_path $old"; } 2>/dev/null
     # Let go of it at once, or the drive can't have its name (sda) back: its driver
@@ -171,7 +188,7 @@ while :; do
   elif unplugged; then
     gone_seq=$our_seq port=
   fi
-  find_drive "$2" || { say "waiting for the drive"; continue; }
+  find_drive "$2" || { say "$waiting"; continue; }
   unchanged "$3"
   case $? in
     1) say "NOT reconnecting: the drive was changed elsewhere (save $theirs, expected $expected)"; continue ;;

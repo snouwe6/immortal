@@ -3,13 +3,20 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs }: {
+  outputs = { self, nixpkgs }: let
+    pkgs = import nixpkgs { system = "x86_64-linux"; };
+  in {
     nixosModules.default = ./modules/immortal.nix;
+
+    # How it decides that the drive is out, against a make-believe /sys.
+    checks.x86_64-linux.detector = pkgs.runCommand "immortal-detector" { } ''
+      ${pkgs.pkgsStatic.busybox}/bin/busybox sh ${./tests/detector.sh} ${./tools/immortal.sh}
+      touch $out
+    '';
 
     # Pulls the system drive out of a running virtual machine: nix flake check -L
     checks.x86_64-linux.immortal = import ./tests/immortal.nix {
-      inherit nixpkgs;
-      pkgs = import nixpkgs { system = "x86_64-linux"; };
+      inherit nixpkgs pkgs;
     };
   };
 }
