@@ -98,11 +98,42 @@ let
     mkdir -p $out/bin
     $CC -O2 -Wall -Wextra -static ${../tools/immortal-ask.c} -o $out/bin/immortal-ask
   '';
+  # The rescue screen, static like the others.
+  rescuer = pkgs.pkgsStatic.runCommandCC "immortal-rescue" { buildInputs = [ pkgs.pkgsStatic.libxcrypt ]; } ''
+    mkdir -p $out/bin
+    $CC -O2 -Wall -Wextra -static ${../tools/immortal-rescue.c} -o $out/bin/immortal-rescue -lcrypt
+  '';
+  # The world of its shell: a few tools with everything they need, in one compressed
+  # file. It is copied to memory, and only what is used gets unpacked.
+  rescueTools = pkgs.buildEnv { name = "rescue-tools"; paths = cfg.rescue.packages; pathsToLink = [ "/bin" "/share/terminfo" "/share/nvim" ]; };
+  rescueImage = pkgs.runCommand "immortal-rescue-image" { nativeBuildInputs = [ pkgs.squashfsTools ]; closure = pkgs.closureInfo { rootPaths = [ rescueTools ]; }; } ''
+    mkdir -p root/{nix/store,etc/rescue,dev,proc,sys,run,tmp,root}
+    xargs -a $closure/store-paths cp -a -t root/nix/store
+    chmod -R u+w root
+    ln -s ${rescueTools} root/env
+    echo 'root:x:0:0:root:/root:/env/bin/zsh' >root/etc/passwd
+    echo 'root:x:0:' >root/etc/group
+    cp ${../tools/rescue.zshrc} root/etc/rescue/.zshrc
+    size=$(du -s --apparent-size --block-size=1000000 root | cut -f1)
+    if [ "$size" -gt ${toString cfg.rescue.maxSize} ]; then
+      echo "The rescue shell would be $size MB, and immortal.rescue.maxSize is ${toString cfg.rescue.maxSize}." >&2; exit 1
+    fi
+    mksquashfs root $out -all-root -no-progress -quiet -comp zstd -Xcompression-level 19
+    echo "rescue shell: $size MB, $(du --apparent-size --block-size=1000000 $out | cut -f1) MB in memory"
+  '';
+  # Only the scrambled form of the password, as the system itself keeps it.
+  notePassword = pkgs.writeShellScript "note-password" ''
+    umask 077
+    ${pkgs.gawk}/bin/awk -F: -v who=${lib.escapeShellArg cfg.rescue.user} '$1 == who { print $2 }' /etc/shadow >/run/immortal-rescue/hash.new
+    ${pkgs.coreutils}/bin/mv /run/immortal-rescue/hash.new /run/immortal-rescue/hash
+  '';
   command = pkgs.writeShellScriptBin "immortal" ''
     reports=/var/log/immortal
     case "''${1:-status}" in
       status)
-        if systemctl is-active -q immortal; then echo "Immortal is $(</run/immortal/status)."; else echo "Immortal is OFF."; fi
+        if systemctl is-active -q immortal; then echo "Immortal is $(</run/immortal/status)."
+          [ ! -x /run/immortal/immortal-rescue ] || if systemctl is-active -q immortal-rescue; then echo "The rescue shell is in memory."; else echo "The rescue shell isn't loaded yet; the screen works."; fi
+        else echo "Immortal is OFF."; fi
         echo "Pulls on record: $(ls -1 $reports 2>/dev/null | wc -l). Last one: $(ls -1 $reports 2>/dev/null | tail -1)"
         journalctl -k -b -q -o short --no-pager -t immortal 2>/dev/null | tail -4 ;;
       report) # the last pull, or the one you name
@@ -123,10 +154,14 @@ let
         sync
         echo "Saved. Now move the cable to the other port, within a minute or so."
         echo "Caps Lock blinks until the drive is back. Afterwards: immortal history" ;;
+      screen) # look at the rescue screen, with the drive in place
+        [ -x /run/immortal/immortal-rescue ] || { echo "The rescue screen isn't switched on (immortal.rescue.enable)."; exit 1; }
+        [ "$EUID" = 0 ] || exec /run/wrappers/bin/sudo "$0" screen
+        exec ${pkgs.util-linux}/bin/nsenter -t "$(${config.systemd.package}/bin/systemctl show -p MainPID --value immortal)" --mount --root --wd=/ /immortal-rescue show ;;
       beep) # hear the alarm without pulling anything
         export PIPEWIRE_MODULE_DIR=${beepFiles} SPA_PLUGIN_DIR=${beepFiles} PIPEWIRE_CONFIG_DIR=${beepFiles}
         exec ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 --library-path ${beepFiles} ${beepFiles}/immortal-beep ;;
-      *) echo "usage: immortal [status | move | history | report [name] | reports | beep]"; exit 2 ;;
+      *) echo "usage: immortal [status | move | history | report [name] | reports | screen | beep]"; exit 2 ;;
     esac
   '';
   btrfsPartition = lib.optionalString (config.fileSystems."/".fsType == "btrfs") (toString cfg.partitions."/");
@@ -143,12 +178,13 @@ let
       case $library in /nix/*) ${pkgs.coreutils}/bin/cp -f "$library" lib/ ;; esac
     done
     ${lib.optionalString (cfg.beepFor != null) "${pkgs.coreutils}/bin/cp -rfT --no-preserve=mode,ownership ${beepFiles} beep; ${pkgs.coreutils}/bin/chmod +x beep/immortal-beep"}
+    ${lib.optionalString cfg.rescue.enable "${pkgs.coreutils}/bin/cp -f ${rescuer}/bin/immortal-rescue ."}
     # Only /dev, /sys, /proc and /run exist in there; /run holds the keeper itself.
     for d in dev sys proc run; do
       ./busybox mkdir -p $d
       ./busybox mount --rbind /$d $K/$d
     done
-    exec ./busybox chroot $K /busybox sh $K/keeper.sh system "${cfg.serial}" "${btrfsPartition}" "/run/user/${toString cfg.beepFor}"
+    exec ./busybox chroot $K /busybox sh $K/keeper.sh system "${cfg.serial}" "${btrfsPartition}" "/run/user/${toString cfg.beepFor}" "${lib.optionalString cfg.rescue.enable (toString cfg.rescue.after)}"
   '';
 in
 {
@@ -182,6 +218,34 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.multipath-tools;
+    };
+    rescue = {
+      enable = lib.mkEnableOption "a screen with a small shell, kept in memory, for when the drive stays away";
+      after = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 20;
+        description = "Show it after this many seconds. A question is shown right away.";
+      };
+      user = lib.mkOption {
+        type = lib.types.str;
+        description = "Whose password opens the shell. The shell has all rights, so it should be somebody who has them anyway.";
+      };
+      packages = lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = with pkgs; [
+          zsh coreutils util-linux gnugrep gnused gawk findutils less ncurses procps # the basics
+          neovim-unwrapped btop
+          btrfs-progs smartmontools usbutils # drives
+          iproute2 iputils openssh # the network, as long as it lasts
+        ];
+        defaultText = lib.literalMD "zsh, Neovim, btop, ssh, and tools for drives, USB and the network";
+        description = "What the shell has. zsh has to be there.";
+      };
+      maxSize = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 500;
+        description = "The most it may be, in MB, unpacked. More, and the system doesn't build.";
+      };
     };
   };
 
@@ -219,6 +283,16 @@ in
     };
 
     # The recorder's report starts out in memory; keep it once the drive is back.
+    # Loaded when starting up is done, so that doesn't take longer.
+    systemd.timers.immortal-rescue = lib.mkIf cfg.rescue.enable {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnBootSec = "1min";
+    };
+    systemd.paths.immortal-rescue-password = lib.mkIf cfg.rescue.enable {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig.PathChanged = "/etc/shadow";
+    };
+
     systemd.paths.immortal-report = {
       wantedBy = [ "multi-user.target" ];
       # A mark for each finished pull. (It can't watch flight/*/ itself: with a * in the
@@ -272,6 +346,27 @@ in
             done
             ls -1 | head -n -20 | while read -r old; do rm -- "$old"; done
           '';
+        };
+        immortal-rescue = lib.mkIf cfg.rescue.enable {
+          description = "Keep the rescue shell in memory";
+          path = [ pkgs.util-linux pkgs.kmod ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            IOSchedulingClass = "idle";
+          };
+          script = ''
+            cd /run && mkdir -p -m 700 immortal-rescue && cd immortal-rescue && mkdir -p root
+            ${notePassword}
+            cp ${rescueImage} image
+            mount -t squashfs -o loop,ro,nosuid image root
+          '';
+          preStop = "umount -l /run/immortal-rescue/root; rm -f /run/immortal-rescue/image";
+        };
+        immortal-rescue-password = lib.mkIf cfg.rescue.enable {
+          description = "The rescue shell follows a changed password";
+          unitConfig.ConditionPathExists = "/run/immortal-rescue";
+          serviceConfig = { Type = "oneshot"; ExecStart = notePassword; };
         };
         immortal = {
           description = "Reattach the system drive if nothing else can";

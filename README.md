@@ -6,7 +6,7 @@
 > **This sits between your system and its drive. Read this part before you try it.**
 >
 > - **Make a backup first**, on another drive.
-> - **It has been used on one laptop.** There it survived eight real pulls, the longest on record 8.5 seconds. One pull did end in a restart, for reasons that aren't known: the drive never came back into use, and that time left no report. Longer pulls (45 seconds) are only tested in a virtual machine.
+> - **It has been used on one laptop.** There it survived ten real pulls, the longest on record 8.5 seconds. One pull did end in a restart, for reasons that aren't known: the drive never came back into use, and that time left no report. Longer pulls (45 seconds) are only tested in a virtual machine.
 > - **Made for accidents.** You can also [move the drive to another port](#moving-the-drive-to-another-port), but shutting down first is still the safest way.
 > - **Never use the drive in another computer while this one waits for it.** With btrfs that is noticed and refused. **With any other file system it can't be noticed.** Then it asks you first, and a wrong yes could destroy your data.
 > - **If the computer loses power while it waits**, everything that wasn't saved is lost, as with any power cut.
@@ -22,6 +22,7 @@ A system on a USB drive has one weak spot: the plug. If it slips out for half a 
 |---|---|
 | The drive drops out | Caps Lock starts blinking, and you hear four seconds of beeps |
 | While it is out | Programs already in memory can go on. Whatever needs the drive freezes, often the desktop too |
+| It takes longer than 20 seconds (if you switch this on) | [A screen of its own](#the-rescue-screen) takes the place of the frozen desktop, with a small shell that is in memory |
 | The same drive returns | Everything carries on, and the light stops |
 | Another drive is plugged in | It is ignored |
 | Your drive was changed elsewhere (btrfs) | It is refused, and the light keeps blinking: hold the power button |
@@ -121,6 +122,11 @@ If the system doesn't start, choose the `plain-drive` entry in the boot menu. Th
 | `immortal.beepFor` | `null` | Number of the user through whose speakers it beeps |
 | `immortal.sound` | `pkgs.pipewire` | PipeWire; set it if your desktop runs another version |
 | `immortal.package` | `pkgs.multipath-tools` | |
+| `immortal.rescue.enable` | `false` | [The rescue screen](#the-rescue-screen) |
+| `immortal.rescue.user` | | Whose password opens its shell |
+| `immortal.rescue.after` | `20` | Seconds until it shows |
+| `immortal.rescue.packages` | zsh, Neovim, btop, ssh and more | What the shell has |
+| `immortal.rescue.maxSize` | `500` | The most that may be, in MB, unpacked |
 
 ## Moving the drive to another port
 
@@ -136,6 +142,34 @@ Then move the cable. Caps Lock blinks until the drive is back, and the desktop m
 
 If the speed changed, it says so: `480 -> 10000 Mbit/s`. That is also a quick way to see whether a port or cable is a fast one.
 
+## The rescue screen
+
+```nix
+immortal.rescue = {
+  enable = true;
+  user = "you";   # whose password opens the shell
+};
+```
+
+If the drive stays away for 20 seconds, or there is something to answer, the frozen desktop makes way for this:
+
+```
+   Waiting for your drive. Your work is still in memory.
+   Plug it back in, in any port. Everything carries on by itself.
+
+   r  wake the USB ports up
+   l  what happened
+   s  a small shell, in memory
+   d  back to the (frozen) desktop
+   o  turn off
+```
+
+When the drive is back, so is your desktop, with everything still open. If you are in the shell, it tells you and waits until you leave.
+
+The shell has zsh, Neovim, btop, ssh, and tools for drives, USB and the network: 237 MB, compressed to 77 MB of memory. Choose your own with `immortal.rescue.packages`; `maxSize` (500 MB, unpacked) keeps it from growing unnoticed. It asks for your password, or pulling the drive would be a way past your lock screen. **It has all rights**, so `user` should be somebody who has them anyway.
+
+`immortal screen` shows it without unplugging anything.
+
 ## The `immortal` command
 
 ```console
@@ -144,6 +178,7 @@ $ immortal history         # one line for each pull
 $ immortal report          # everything about the last pull: each step, the kernel's messages, who had to wait
 $ immortal move            # before moving the cable on purpose
 $ immortal reports         # all of them; the last 20 are kept
+$ immortal screen          # a look at the rescue screen, with the drive in place
 ```
 
 The reports are in `/var/log/immortal`. They name programs and the files those were waiting for, so read one before you share it. Nothing is sent anywhere.
@@ -154,7 +189,7 @@ The reports are in `/var/log/immortal`. They name programs and the files those w
 $ nix flake check -L
 ```
 
-`detector` checks how it decides that the drive is out, against a make-believe `/sys`. `immortal` starts a whole system from a virtual USB drive and pulls it out while a program is writing: for 6 and 45 seconds, six times in a row, with a stranger's drive in its place, and finally with a drive that was changed meanwhile.
+`detector` checks how it decides that the drive is out, against a make-believe `/sys`. `immortal` starts a whole system from a virtual USB drive and pulls it out while a program is writing: for 6 and 45 seconds, six times in a row, with a stranger's drive in its place, and finally with a drive that was changed meanwhile. `ask` does it on ext4, where it has to ask first, and `rescue` with a frozen desktop on the screen.
 
 ## Where the idea comes from
 

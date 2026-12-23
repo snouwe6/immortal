@@ -6,7 +6,7 @@
 # writes to the log, which is on the drive too (the kernel's own log is fine).
 # Same idea as github.com/Indra55/replugd.
 # $1: name of the layer, $2: serial number, $3: number of the btrfs partition,
-# $4: where the user's sound server listens.
+# $4: where the user's sound server listens, $5: seconds until the rescue screen, if any.
 K=/run/immortal
 SYS=/sys
 load() { LC_ALL=C "$K/ld.so" --library-path "$@"; }
@@ -188,12 +188,25 @@ stop_asking() {
   : >"$K/answer"
 }
 
+# A screen of its own when it takes long, or when there is something to answer.
+rescue() { # seconds; once for each pull
+  [ -z "$rescued" ] && [ -n "$1" ] && [ -x "$K/immortal-rescue" ] || return 0
+  case $state in waiting) [ $((up - out)) -ge $(($1 * 100)) ] || return 0 ;; esac
+  rescued=yes
+  : >"$K/rescue-events"
+  "$K/immortal-rescue" &
+}
+rescue_events() { # what was done there, for the report
+  [ -s "$K/rescue-events" ] || return 0
+  while read -r line; do event "$line"; done <"$K/rescue-events"
+}
+
 # Waiting on a pipe nobody writes to, since `sleep` would be a program each time.
 [ -p "$K/tick" ] || "$K/busybox" mkfifo "$K/tick"
 exec 9<>"$K/tick"
 "$K/busybox" mkdir -p "$K/landed"
 
-notes= events= spot= speed= name= out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0 told= ticked= asker= asked= state=waiting
+notes= events= spot= speed= name= out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0 told= ticked= rescued= asker= asked= state=waiting
 tell "starting"
 while :; do
   if [ -z "$out" ]; then
@@ -228,6 +241,9 @@ while :; do
     notes=$K/flight/$out
     "$K/busybox" mkdir -p "$notes"
     "$K/busybox" date +%s >"$notes/began"
+    echo "$out" >"$K/now"
+    rescued=
+    : >"$K/rescue-events"
     event "noticed by $noticed: $old_name in port $from is gone"
     record
     alarm "$@"
@@ -252,6 +268,8 @@ while :; do
     refused) doing="- the drive was changed elsewhere. Hold the power button to stop" ;;
   esac
   [ "$state $(((up - out) / 100))" = "$ticked" ] || { ticked="$state $(((up - out) / 100))"; memory_left; tell "$state $doing. Out for $(((up - out) / 100)) s, $free MB of memory free"; }
+  rescue "$5"
+  rescue_events
   if [ -n "$leaving" ]; then
     # The pulled disk can look healthy for a while: never go back to that one. (One
     # that only failed, still plugged in, is picked up again below.)

@@ -1,11 +1,12 @@
 # The virtual system for the tests: everything on one USB drive (GPT, FAT boot, and
 # btrfs or ext4), plus somebody else's drive that is there from the start.
-{ nixpkgs, pkgs, fsType }:
+{ nixpkgs, pkgs, fsType, extra ? { }, memory ? 768, size ? "6500M" }:
 let
   system = nixpkgs.lib.nixosSystem {
     inherit pkgs;
     modules = [
       ../modules/immortal.nix
+      extra
       "${nixpkgs}/nixos/modules/testing/test-instrumentation.nix"
       "${nixpkgs}/nixos/modules/profiles/minimal.nix"
       "${nixpkgs}/nixos/modules/image/repart.nix"
@@ -43,7 +44,7 @@ let
                   Format = fsType;
                   Label = "nixos";
                   MakeDirectories = "/home /var/log";
-                  SizeMinBytes = "6500M";
+                  SizeMinBytes = size;
                 } // nixpkgs.lib.optionalAttrs (fsType == "btrfs") { Subvolumes = "/home /var/log"; };
               };
             };
@@ -55,7 +56,7 @@ let
   top = system.config.system.build.toplevel;
   image = "${system.config.image.repart.image}/${system.config.image.filePath}";
   start = pkgs.writeShellScript "start" ''
-    exec ${pkgs.qemu_test}/bin/qemu-kvm -m 768 -smp 1 -kernel ${top}/kernel -initrd ${top}/initrd \
+    exec ${pkgs.qemu_test}/bin/qemu-kvm -m ${toString memory} -smp 1 -kernel ${top}/kernel -initrd ${top}/initrd \
       -append "$(cat ${top}/kernel-params) init=${top}/init console=ttyS0" \
       -device qemu-xhci -blockdev driver=qcow2,node-name=sys,file.driver=file,file.filename=$STICK \
       -device usb-storage,id=stick,drive=sys,serial=STICK \

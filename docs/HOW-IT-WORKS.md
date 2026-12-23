@@ -6,6 +6,7 @@
 - [A drive comes back](#a-drive-comes-back)
 - [Was it changed?](#was-it-changed)
 - [The drive's own cache](#the-drives-own-cache)
+- [The rescue screen](#the-rescue-screen)
 - [Keeping the system patient](#keeping-the-system-patient)
 - [The alarm](#the-alarm)
 - [The flight recorder](#the-flight-recorder)
@@ -88,6 +89,20 @@ Some enclosures share a serial number. If two running drives both match, it take
 Many USB enclosures say "written" while the data is still in the drive's cache. Normally that is fine. Here, a pull takes the power away as well, and the file system would trust data that never arrived.
 
 So a device rule switches that cache to write-through, for the system drive only, at startup and after each return: "written" then means written. This makes some writes slower. It also relies on the enclosure telling the truth, which can't be verified from here.
+
+## The rescue screen
+
+Optional: `immortal.rescue.enable`.
+
+**What is in memory.** The screen itself is one small program without any libraries. The shell's tools and everything they need are in one compressed read-only file (squashfs) that is copied to memory a minute after the start. Only what is used gets unpacked.
+
+**Taking the screen.** A Wayland desktop holds on to the graphics card, and a frozen one can't let go. Normally `logind` arbitrates: asked for another console, it takes the card away from the desktop, frozen or not. If `logind` is stuck as well, the rescue screen does it itself: it borrows the desktop's own handle on the card (`pidfd_getfd`), gives up its hold through that, and answers the kernel's question whether the switch is all right.
+
+**Giving it back.** The desktop has to notice that the screen was gone, or it never draws itself again. So after the drive's return there is a pause of three seconds first.
+
+**The password.** Only its scrambled form is kept in memory, readable by root alone, as in `/etc/shadow`. It follows when you change your password.
+
+**What the shell sees:** the devices, `/run/immortal`, and its own tools. No file of the drive, since touching one would freeze it too.
 
 ## Keeping the system patient
 

@@ -27,5 +27,7 @@ How this came to be. It grew inside a private NixOS configuration; the times are
 | 15:56 | One more pull, 7.6 seconds, during the same backup |
 | Afternoon | Every pull gets a timeline of its own, with the ports and speeds; `immortal history` and `immortal move` |
 | Evening | It asks before it takes back a drive it can't check, takes neither of two that look the same, and leaves the write cache of other USB drives alone |
+| 17:32 | The first two dropouts with the new version, 0.3 and 0.5 seconds: a loose contact. Both reports are saved right away |
+| Evening | The rescue screen: a small shell in memory, over the frozen desktop |
 
 What comes next is in the [roadmap](ROADMAP.md).

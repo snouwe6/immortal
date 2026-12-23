@@ -23,5 +23,10 @@
     checks.x86_64-linux.ask = import ./tests/immortal-ask.nix {
       inherit nixpkgs pkgs;
     };
+
+    # The rescue screen, with a desktop in the way that is frozen itself.
+    checks.x86_64-linux.rescue = import ./tests/immortal-rescue.nix {
+      inherit nixpkgs pkgs;
+    };
   };
 }

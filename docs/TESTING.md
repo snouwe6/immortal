@@ -35,11 +35,24 @@ The test in [`tests/immortal.nix`](../tests/immortal.nix) builds a complete NixO
 
 The last run, on 23 December 2026, after it learned to ask: everything passed. The two pulls that were timed were noticed by the USB port after 0.42 and 0.43 seconds, nothing was written while the drive was out, and all 175 blocks (108 on ext4) were intact afterwards. Runs before that: 0.04 to 0.5 seconds. An earlier version was also left without its drive for 4 minutes, and carried on.
 
+[`tests/immortal-rescue.nix`](../tests/immortal-rescue.nix) has a real Wayland compositor on the screen, started through `logind`, and reads the screen like a person would:
+
+| Test | What must happen |
+|---|---|
+| `immortal screen` with the drive in place | It shows, and the desktop returns after `d` |
+| Pulled, with the desktop frozen | The rescue screen takes over |
+| A wrong password, then the right one | No shell, then a shell |
+| Neovim, `lsusb` and more, without the drive | They work, and `/home` isn't there |
+| The drive returns | The shell says so, and after `exit` the desktop is back |
+| Pulled with `logind` frozen as well | The rescue screen takes over all the same, and leaves by itself |
+| A pull of two seconds | It never shows |
+| A changed password | The new one counts |
+
 ## On a real laptop
 
 One laptop, with an SSD in a USB enclosure (uas, 480 Mbit/s):
 
-- **Eight real pulls that worked**, all with versions from before the detector was made stricter. Before this existed, the same thing crashed the system.
+- **Ten real pulls that worked**, eight of them with versions from before the detector was made stricter. The last two were a loose contact, 0.3 and 0.5 seconds. Before this existed, the same thing crashed the system.
 - **One that didn't**, on 23 December 2026: after a pull with a failing cable the drive never came back into use, and the laptop had to be restarted. There is no report of it, so the cause isn't known. Afterwards every file matched its checksum (`btrfs scrub`).
 - The first took about 6 seconds: the drive was back in use half a second after Linux saw it.
 - With the first version it took **11 to 13 seconds** before the pull was noticed. That is why it now watches the port.
@@ -50,7 +63,8 @@ One laptop, with an SSD in a USB enclosure (uas, 480 Mbit/s):
 
 ## Not tested
 
-- The stricter detector during a real pull. On the laptop it was only checked that it finds the right port and reads it correctly.
+- The stricter detector noticing a real pull by the USB port. The two dropouts since were so short that the port was in use again already, and the layer told instead.
+- The rescue screen during a real pull.
 - A real pull of more than 10 seconds. Early on, the drive came back as `sdb` instead of `sda` twice, which did no harm; since the last change to that, it was `sda` both times.
 - Other enclosures, hubs and USB controllers. A virtual drive disappears cleanly; a real one can take its time.
 - An enclosure that loses writes it had confirmed.
