@@ -104,7 +104,7 @@ let
       status)
         if systemctl is-active -q immortal; then echo "Immortal is $(</run/immortal/status)."; else echo "Immortal is OFF."; fi
         echo "Pulls on record: $(ls -1 $reports 2>/dev/null | wc -l). Last one: $(ls -1 $reports 2>/dev/null | tail -1)"
-        journalctl -k -b -o short --no-pager --grep '^immortal:' 2>/dev/null | tail -4 ;;
+        journalctl -k -b -q -o short --no-pager -t immortal 2>/dev/null | tail -4 ;;
       report) # the last pull, or the one you name
         name=''${2:-$(ls -1 $reports 2>/dev/null | tail -1)}
         [ -n "$name" ] || { echo "No pulls recorded yet."; exit; }
