@@ -8,7 +8,7 @@
 > - **Make a backup first**, on another drive.
 > - **It has been used on one laptop.** There it survived eight real pulls, the longest on record 8.5 seconds. One pull did end in a restart, for reasons that aren't known: the drive never came back into use, and that time left no report. Longer pulls (45 seconds) are only tested in a virtual machine.
 > - **Made for accidents.** You can also [move the drive to another port](#moving-the-drive-to-another-port), but shutting down first is still the safest way.
-> - **Never use the drive in another computer while this one waits for it.** With btrfs that is noticed and refused. **With any other file system it is not noticed**, and carrying on could destroy your data.
+> - **Never use the drive in another computer while this one waits for it.** With btrfs that is noticed and refused. **With any other file system it can't be noticed.** Then it asks you first, and a wrong yes could destroy your data.
 > - **If the computer loses power while it waits**, everything that wasn't saved is lost, as with any power cut.
 > - **Keep a way back**: a boot entry without it. [How](#a-way-back)
 
@@ -25,13 +25,15 @@ A system on a USB drive has one weak spot: the plug. If it slips out for half a 
 | The same drive returns | Everything carries on, and the light stops |
 | Another drive is plugged in | It is ignored |
 | Your drive was changed elsewhere (btrfs) | It is refused, and the light keeps blinking: hold the power button |
+| It can't tell whether the drive was changed (not btrfs, or pulled in the first moments) | **It asks:** Caps Lock blinks fast. Hold it for 3 seconds if nothing else wrote to the drive |
+| Two drives look exactly like yours | Neither is taken, until you unplug one |
 
 ## How it works, in short
 
 1. **A waiting layer.** The system isn't mounted from the drive itself but from `dm-multipath`, a part of Linux made for servers with several cables to one disk. If all paths are gone, it can hold every read and write until one returns. Here there is only one path: your USB cable.
 2. **A keeper in memory.** The programs that normally notice a new disk may be on the missing one. So a small script with the few tools it needs lives in RAM, and sees nothing of the drive.
 3. **Noticing at once.** It watches the USB port, not the disk. On a real enclosure the disk took 11 to 13 seconds to be declared gone; the port knows immediately.
-4. **Checking who returns.** Same serial number, same size, and on btrfs also: exactly the number of saves this computer made. One more, and somebody else wrote to it.
+4. **Checking who returns.** Same serial number, same size, and on btrfs also: exactly the number of saves this computer made. One more, and somebody else wrote to it. Without btrfs it asks you instead.
 5. **A flight recorder.** It notes which programs got stuck on what, so you can see why your desktop froze.
 
 [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) has the details, and [docs/TESTING.md](docs/TESTING.md) what was tested and what wasn't.
@@ -40,7 +42,7 @@ A system on a USB drive has one weak spot: the plug. If it slips out for half a 
 
 - **NixOS**, x86_64, with the systemd initrd (the default in current unstable), and a recent kernel.
 - **The system on a USB drive that shows up as `/dev/sdX`**, with a serial number of its own.
-- **btrfs** for the root file system, if you want the check for changes. Strongly recommended.
+- **btrfs** for the root file system, if you want the check for changes. Strongly recommended. With anything else you have to answer every time.
 - **PipeWire**, for the beeps only.
 
 Not tried: LUKS, LVM, RAID, swap on the drive, suspend and hibernation, and more than one system drive.
@@ -55,7 +57,7 @@ $ udevadm info -a /dev/sdX | sed -n 's/.*ATTRS{serial}=="\(.*\)"/\1/p' | head -1
 $ lsblk -o NAME,FSTYPE,MOUNTPOINTS /dev/sdX                                       # partition numbers
 ```
 
-Some cheap enclosures all have the same serial number, such as `0123456789AB`. The size and the btrfs check still help then, but be extra careful.
+Some cheap enclosures all have the same serial number, such as `0123456789AB`. The size and the btrfs check still help then, and with two that look the same it takes neither, but be extra careful.
 
 **2. Add it to your flake:**
 
@@ -137,7 +139,7 @@ If the speed changed, it says so: `480 -> 10000 Mbit/s`. That is also a quick wa
 ## The `immortal` command
 
 ```console
-$ immortal                 # is it on, and what happened lately
+$ immortal                 # how is it going, and what happened lately
 $ immortal history         # one line for each pull
 $ immortal report          # everything about the last pull: each step, the kernel's messages, who had to wait
 $ immortal move            # before moving the cable on purpose

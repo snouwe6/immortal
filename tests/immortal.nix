@@ -4,68 +4,12 @@
 #   nix build .#checks.x86_64-linux.immortal
 { nixpkgs, pkgs }:
 let
-  system = nixpkgs.lib.nixosSystem {
-    inherit pkgs;
-    modules = [
-      ../modules/immortal.nix
-      "${nixpkgs}/nixos/modules/testing/test-instrumentation.nix"
-      "${nixpkgs}/nixos/modules/profiles/minimal.nix"
-      "${nixpkgs}/nixos/modules/image/repart.nix"
-      (
-        { config, ... }:
-        {
-          immortal = {
-            enable = true;
-            wwid = "QEMU_QEMU_HARDDISK_STICK-0:0";
-            serial = "STICK";
-            beepFor = 1000; # nobody is listening: it has to cope
-            partitions = { "/" = 2; "/boot" = 1; };
-          };
-          services.lvm.enable = false; # the module has to win from this
-          fileSystems."/" = { device = "none"; fsType = "btrfs"; options = [ "compress=zstd:3" "noatime" "commit=15" ]; };
-          fileSystems."/boot" = { device = "none"; fsType = "vfat"; };
-          boot.initrd.availableKernelModules = [ "xhci_pci" "usb_storage" "uas" "sd_mod" "btrfs" ];
-          boot.kernelPackages = pkgs.linuxPackages_latest;
-          boot.loader.grub.enable = false;
-          environment.systemPackages = [ pkgs.python3Minimal ];
-          system.stateVersion = "26.11";
-          image.repart = {
-            enable = true;
-            name = "stick";
-            partitions = {
-              "10-boot".repartConfig = { Type = "esp"; Format = "vfat"; SizeMinBytes = "40M"; };
-              "20-root" = {
-                storePaths = [ config.system.build.toplevel ];
-                repartConfig = {
-                  Type = "root";
-                  Format = "btrfs";
-                  Label = "nixos";
-                  MakeDirectories = "/home /var/log";
-                  Subvolumes = "/home /var/log";
-                  SizeMinBytes = "6500M";
-                };
-              };
-            };
-          };
-        }
-      )
-    ];
-  };
-  top = system.config.system.build.toplevel;
-  image = "${system.config.image.repart.image}/${system.config.image.filePath}";
-  start = pkgs.writeShellScript "start" ''
-    exec ${pkgs.qemu_test}/bin/qemu-kvm -m 768 -smp 1 -kernel ${top}/kernel -initrd ${top}/initrd \
-      -append "$(cat ${top}/kernel-params) init=${top}/init console=ttyS0" \
-      -device qemu-xhci -blockdev driver=qcow2,node-name=sys,file.driver=file,file.filename=$STICK \
-      -device usb-storage,id=stick,drive=sys,serial=STICK \
-      -blockdev driver=null-co,node-name=guest,size=1073741824,read-zeroes=on -device usb-storage,id=guest,drive=guest,serial=GUEST \
-      -blockdev driver=null-co,node-name=stranger,size=$(stat -c %s ${image}),read-zeroes=on "$@" $QEMU_OPTS
-  '';
+  inherit (import ./immortal-system.nix { inherit nixpkgs pkgs; fsType = "btrfs"; }) start image package;
 in
 pkgs.testers.runNixOSTest {
   name = "immortal";
   nodes = { };
-  passthru = { inherit start; image = system.config.image.repart.image; };
+  passthru = { inherit start; image = package; };
   testScript = ''
     import os, struct, subprocess, time
     stick = os.environ["STICK"] = os.path.join(os.environ.get("TMPDIR", "/tmp"), "stick.qcow2")
@@ -122,16 +66,22 @@ pkgs.testers.runNixOSTest {
         print("PULL drives:", drives, "layers:", layers)
         assert drives == "2", "the other drive isn't there, so this shows nothing"
         assert all(name.startswith("system") for name in layers), "it put its layer on somebody else's drive"
+        # Its write cache is its own business; only the system drive's is switched off.
+        caches = dict(line.split(" ", 1) for line in machine.succeed("for d in /sys/block/sd*; do echo $(udevadm info -q property $d | sed -n 's/^ID_SERIAL_SHORT=//p') $(cat $d/device/scsi_disk/*/cache_type); done").strip().split("\n"))
+        print("PULL write caches:", caches)
+        assert caches == {"STICK": "write through", "GUEST": "write back"}, "the wrong drives were changed"
+        assert machine.succeed("cat /run/immortal/status").startswith("on"), "no status"
         machine.send_monitor_command("device_del guest")
         machine.succeed("cat > /root/w.py <<'P'\nimport os,time,hashlib\nf=open('/home/data','wb'); log=open('/root/sums','w')\nfor i in range(1000000):\n    b=os.urandom(32768); f.write(b); f.flush(); os.fsync(f.fileno()); log.write(hashlib.sha256(b).hexdigest()+'\\n'); log.flush(); os.fsync(log.fileno()); open('/run/n','w').write(str(i+1)+'\\n'); time.sleep(0.05)\n    if os.path.exists('/run/stop'): break\nP\nsystemd-run --unit=writer python3 /root/w.py")
         machine.succeed("cat > /run/diary.sh <<'D'\n" + DIARY + "\nD\nsystemd-run --unit=diary bash /run/diary.sh")
         machine.sleep(4)
 
-        for seconds in (6, 45):
+        for number, seconds in enumerate((6, 45), 1):
             written, lights = pull(seconds)
             print(f"PULL {seconds}s: {written} blocks written while out, Caps Lock {lights}, then carried on. {keeper()}")
             assert written == 0 and lights == [0, 1]
             machine.succeed("python3 -c 'print(1)'") # new programs start again
+            machine.wait_until_succeeds(f"[ $(ls /var/log/immortal/*.txt | wc -l) = {number} ]", timeout=20) # its report, without waiting for the next pull
 
         # The port says so at once, and the recorder saw who got stuck on what.
         times = machine.succeed("dmesg | grep -E 'USB disconnect|immortal: waiting' | sed 's/^\\[ *//; s/\\].*//' | tail -n +2") .split() # the first one is the guest
@@ -141,7 +91,6 @@ pkgs.testers.runNixOSTest {
         print("PULL noticed by", signals)
         assert signals and all("the USB port" in s for s in signals), "it was not the USB port that told"
         assert max(delays) < 1
-        machine.wait_until_succeeds("[ $(ls /var/log/immortal/*.txt | wc -l) = 2 ]", timeout=30) # one for each pull
         report = machine.succeed("tail -n +1 /var/log/immortal/*.txt")
         print("REPORT", report)
         each = machine.succeed("grep -c 'immortal: back on' /var/log/immortal/*.txt").split()

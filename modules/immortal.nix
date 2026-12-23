@@ -3,7 +3,8 @@
 # disks) that holds reads and writes while the drive is gone and carries on when
 # the same drive returns, even under a new name. While it's out, whatever needs
 # the disk freezes, what is already in memory keeps going, and Caps Lock blinks.
-# If something else wrote to the drive meanwhile, it is refused: then hold power.
+# If something else wrote to the drive meanwhile, it is refused: then hold power. Only
+# btrfs can tell; with anything else it asks first: Caps Lock blinks fast, hold it.
 #
 # Tried in a VM: nix build .#checks.x86_64-linux.immortal
 { config, lib, pkgs, ... }:
@@ -55,7 +56,7 @@ let
       $out/lib/udev/rules.d/*.rules
   '';
   honestWrites = ''
-    ACTION=="add|change", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTR{cache_type}="write through"
+    ACTION=="add|change", SUBSYSTEM=="scsi_disk", SUBSYSTEMS=="usb", ATTRS{serial}=="${cfg.serial}", ATTR{cache_type}="write through"
   '';
   # A few megabytes that can play a sound with no drive: the beeper and the parts of
   # PipeWire it loads, all in one folder. Links to the packages they came from are
@@ -92,11 +93,16 @@ let
     mkdir -p $out/bin
     $CC -O2 -Wall -Wextra -static ${../tools/immortal-recorder.c} -o $out/bin/immortal-recorder
   '';
+  # Waits for Caps Lock to be held. Static too.
+  asker = pkgs.pkgsStatic.runCommandCC "immortal-ask" { } ''
+    mkdir -p $out/bin
+    $CC -O2 -Wall -Wextra -static ${../tools/immortal-ask.c} -o $out/bin/immortal-ask
+  '';
   command = pkgs.writeShellScriptBin "immortal" ''
     reports=/var/log/immortal
     case "''${1:-status}" in
       status)
-        if systemctl is-active -q immortal; then echo "Immortal is on: the drive can drop out."; else echo "Immortal is OFF."; fi
+        if systemctl is-active -q immortal; then echo "Immortal is $(</run/immortal/status)."; else echo "Immortal is OFF."; fi
         echo "Pulls on record: $(ls -1 $reports 2>/dev/null | wc -l). Last one: $(ls -1 $reports 2>/dev/null | tail -1)"
         journalctl -k -b -o short --no-pager --grep '^immortal:' 2>/dev/null | tail -4 ;;
       report) # the last pull, or the one you name
@@ -130,7 +136,7 @@ let
     K=/run/immortal
     ${pkgs.coreutils}/bin/mkdir -p $K/lib
     cd $K
-    ${pkgs.coreutils}/bin/cp -f ${pkgs.pkgsStatic.busybox}/bin/busybox ${pkgs.lvm2.bin}/bin/dmsetup ${recorder}/bin/immortal-recorder .
+    ${pkgs.coreutils}/bin/cp -f ${pkgs.pkgsStatic.busybox}/bin/busybox ${pkgs.lvm2.bin}/bin/dmsetup ${recorder}/bin/immortal-recorder ${asker}/bin/immortal-ask .
     ${pkgs.coreutils}/bin/cp -f ${../tools/immortal.sh} keeper.sh
     ${pkgs.coreutils}/bin/cp -f ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 ld.so
     ${pkgs.glibc.bin}/bin/ldd ${pkgs.lvm2.bin}/bin/dmsetup | while read -r _ _ library _; do
@@ -215,7 +221,9 @@ in
     # The recorder's report starts out in memory; keep it once the drive is back.
     systemd.paths.immortal-report = {
       wantedBy = [ "multi-user.target" ];
-      pathConfig.PathExistsGlob = "/run/immortal/flight/*/summary.txt";
+      # A mark for each finished pull. (It can't watch flight/*/ itself: with a * in the
+      # path, only new folders are noticed, not what appears in them.)
+      pathConfig.DirectoryNotEmpty = "/run/immortal/landed";
     };
 
     systemd.services = lib.mkMerge [
@@ -236,12 +244,15 @@ in
           script = ''
             mkdir -p /var/log/immortal
             cd /var/log/immortal
-            for notes in /run/immortal/flight/*/; do
-              [ -s "$notes/summary.txt" ] || continue # still out
+            for mark in /run/immortal/landed/*; do
+              [ -e "$mark" ] || continue
+              notes=/run/immortal/flight/$(basename "$mark")
               began=$(cat "$notes/began")
               # The recorder watches for two more seconds, to see everything wake up.
               for try in $(seq 80); do [ -s "$notes/report.txt" ] && break; sleep 0.1; done
-              ${config.systemd.package}/bin/journalctl -k -o short-monotonic --no-hostname --no-pager --since "@$((began - 2))" >"$notes/around.txt" || true
+              # Straight from the kernel: the log service is stuck during a pull too, and
+              # what it reads afterwards gets the time of that moment.
+              ${pkgs.util-linux}/bin/dmesg --color=never >"$notes/around.txt"
               ${pkgs.gawk}/bin/awk -v last="$(cat "$notes/back.txt")" -v took="$(${pkgs.gawk}/bin/awk '/the layer carries on/ { print $1 }' "$notes/events.txt")" -f ${../tools/one-pull.awk} "$notes/around.txt" >"$notes/kernel.txt"
               {
                 echo "Summary: $(cat "$notes/summary.txt")"
@@ -257,7 +268,7 @@ in
               } >"$notes/whole.txt"
               name=$(date -d "@$began" +%F_%H-%M-%S)
               cp "$notes/whole.txt" "$name.new" && mv "$name.new" "$name.txt"
-              rm -r "$notes"
+              rm -r "$notes" "$mark"
             done
             ls -1 | head -n -20 | while read -r old; do rm -- "$old"; done
           '';

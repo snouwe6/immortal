@@ -53,8 +53,36 @@ is "each event once, with its time" "$(cat "$T/events.txt")" "    3.45 s  one th
 plug; echo 480 >"$usb/speed"; whereabouts; is "where the drive is, and how fast" "$spot $speed" "3-4 480"
 usb=; whereabouts; is "a drive whose port isn't known" "$spot $speed" "unknown unknown"
 
+# Finding the drive again, among the others.
+SYS=$T/sys
+add() { # name, serial, size, diskseq: a disk on a USB port of its own
+  at=$T/sys/devices/usb$1/$1-1; mkdir -p "$at/if/host/target/$1" "$T/sys/block/$1"
+  echo 152d >"$at/idVendor"; echo "$2" >"$at/serial"; echo running >"$at/if/host/target/$1/state"
+  ln -s "$at/if/host/target/$1" "$T/sys/block/$1/device"
+  echo "$3" >"$T/sys/block/$1/size"; echo "$4" >"$T/sys/block/$1/diskseq"; echo 8:0 >"$T/sys/block/$1/dev"
+}
+search() { if find_drive OURS; then echo "${disk##*/}"; else echo none; fi; }
+size=1000 gone_seq=5 events=
+rm -rf "$T/sys"; add sda OTHER 1000 7; add sdb OURS 1000 8; is "our drive beside another" "$(search)" sdb
+rm -rf "$T/sys"; add sda OURS 1000 5; is "the pulled drive that lingers: not taken" "$(search)" none
+rm -rf "$T/sys"; add sda OURS 1000 5; add sdb OURS 1000 8; is "it lingers beside its returned self" "$(search)" sdb
+rm -rf "$T/sys"; add sda OURS 2000 8; is "the same serial number, another size" "$(search)" none
+rm -rf "$T/sys"; add sda OURS 1000 7; add sdb OURS 1000 8; is "two that look the same: neither" "$(search)" none
+is "and the report says why" "$(grep -c "look the same" "$T/events.txt")" 1
+
+# May it carry on by itself?
+super() { [ "$drive" != unreadable ] && id=${drive%:*} save=${drive#*:}; }; commits() { done_saves=10; }
+verdict() { ours=$1 base=100 drive=$2; unchanged "$3"; case $? in 0) echo same ;; 1) echo changed ;; 2) echo "try again" ;; 3) echo ask ;; esac; }
+is "btrfs, the same save" "$(verdict A A:110 2)" same
+is "btrfs, one save more" "$(verdict A A:111 2)" changed
+is "btrfs, another file system" "$(verdict A B:110 2)" changed
+is "btrfs, not readable yet" "$(verdict A unreadable 2)" "try again"
+is "btrfs, pulled before its number was noted: ask" "$(verdict "" A:110 2)" ask
+is "not btrfs: ask" "$(verdict "" A:110 "")" ask
+
 # Pulls that follow each other closely: each report has only its own messages.
 cat >"$T/kernel" <<'LOG'
+[    1.000000] kernel: usb 2-1: something from long before
 [   10.500000] kernel: usb 2-1: USB disconnect
 [   10.600000] immortal: waiting for the drive
 [   12.000000] immortal: back on sda after 1.4 s (same port 2-1, 480 Mbit/s)
@@ -68,5 +96,7 @@ is "the first of two close pulls" "$(one "back on sda after 1.4 s (same port 2-1
 is "the second of two close pulls" "$(one "back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)" 2.7)" "-0.10 0.00 2.70 "
 sed -i 's/^\[   15.700000\]/[   15.500000]/' "$T/kernel" # by the kernel's clock it took less
 is "two clocks that don't run equally fast" "$(one "back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)" 2.7)" "-0.11 0.00 2.70 "
-is "a pull whose end is missing says so" "$(one "back on sdb after 9.9 s" 9.9)" "(the kernel: "
+sed -i 's/^\[   16.000000.*/[   15.000000] immortal: waiting for the drive/' "$T/kernel"; sort -o "$T/kernel" "$T/kernel"
+is "gone again before it could go on: counts from the first time" "$(one "back on sda after 2.7 s (moved from port 2-1 to 2-3, 480 Mbit/s)" 2.7)" "-0.11 0.00 2.16 2.70 "
+is "a pull whose end is missing says so" "$(one "back on sdb after 9.9 s" 9.9)" "(the "
 exit $bad

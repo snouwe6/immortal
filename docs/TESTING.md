@@ -2,7 +2,7 @@
 
 ## Deciding that the drive is out
 
-[`tests/detector.sh`](../tests/detector.sh) runs the keeper's own functions against a make-believe `/sys`, and sorts the kernel's messages by pull: 32 checks. Only a confirmed empty port, or a hub that is gone with the drive, counts as a pull. Suspended, unknown, empty or unreadable does not. The same goes for the layer: a question it doesn't answer is "unknown", not "gone".
+[`tests/detector.sh`](../tests/detector.sh) runs the keeper's own functions against a make-believe `/sys`, and sorts the kernel's messages by pull: 45 checks. It also looks for the drive among others: a stranger, the pulled one that lingers, two that look the same. Only a confirmed empty port, or a hub that is gone with the drive, counts as a pull. Suspended, unknown, empty or unreadable does not. The same goes for the layer: a question it doesn't answer is "unknown", not "gone".
 
 ## In a virtual machine
 
@@ -15,14 +15,25 @@ The test in [`tests/immortal.nix`](../tests/immortal.nix) builds a complete NixO
 | New programs after a pull | They start |
 | Noticing the pull | Within a second, and by the USB port |
 | The recorder | Names the program that was writing |
-| The reports | One for each pull, with only its own messages, the right times, the ports and the speeds |
+| The reports | One for each pull, saved right after it, with only its own messages, the right times, the ports and the speeds |
 | The name | The drive is `sda` again |
 | Six pulls in a row, seconds apart | It carries on |
 | A stranger's drive of the same size, while waiting | It is ignored |
 | At the end | Every block matches its checksum; `btrfs scrub` and the kernel log show no errors |
 | A drive with a changed btrfs generation | It is refused |
+| The write cache | Switched to write-through for the system drive; the other drive keeps its own |
 
-The last run, on 23 December 2026, after the reports were extended: everything passed. The two pulls that were timed were noticed by the USB port after 0.07 and 0.32 seconds, nothing was written while the drive was out, and all 116 blocks were intact afterwards. Runs before that: 0.04 to 0.5 seconds. An earlier version was also left without its drive for 4 minutes, and carried on.
+[`tests/immortal-ask.nix`](../tests/immortal-ask.nix) runs the same system on **ext4**, where changes can't be seen:
+
+| Test | What must happen |
+|---|---|
+| The drive returns and nobody answers | Nothing is written |
+| Caps Lock for one second | That is no answer |
+| Pulled again while it asks | The question starts over |
+| Caps Lock held while there is no drive | It counts for nothing |
+| Caps Lock held for longer than three seconds | It carries on, and every block matches its checksum |
+
+The last run, on 23 December 2026, after it learned to ask: everything passed. The two pulls that were timed were noticed by the USB port after 0.42 and 0.43 seconds, nothing was written while the drive was out, and all 175 blocks (108 on ext4) were intact afterwards. Runs before that: 0.04 to 0.5 seconds. An earlier version was also left without its drive for 4 minutes, and carried on.
 
 ## On a real laptop
 

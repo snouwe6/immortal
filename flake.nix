@@ -18,5 +18,10 @@
     checks.x86_64-linux.immortal = import ./tests/immortal.nix {
       inherit nixpkgs pkgs;
     };
+
+    # The same on ext4, where it has to ask before it carries on.
+    checks.x86_64-linux.ask = import ./tests/immortal-ask.nix {
+      inherit nixpkgs pkgs;
+    };
   };
 }

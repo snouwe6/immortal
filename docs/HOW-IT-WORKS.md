@@ -66,18 +66,28 @@ btrfs gives every save a number (the *generation*), kept in its superblock. The 
 
 If the numbers don't match, it refuses, for as long as it takes. There is no switch to force it: hold the power button and start again, and btrfs reads the drive afresh.
 
-**With other file systems there is no such check.** Only the serial number and size are compared.
-
 Limits of this check:
 - A drive that is only read elsewhere doesn't change, so that isn't noticed, and doesn't matter.
 - It covers the root file system. A change to only the boot partition isn't seen.
 - Tools that write to the raw drive without btrfs saving anything aren't seen either.
 
+**With other file systems there is no such check**, so it asks. The same goes for btrfs if the drive was pulled before the first number was noted, moments after the start.
+
+### How it asks
+
+By then windows, password checks and new programs are all stuck. So Caps Lock blinks fast, the alarm sounds again, and **holding Caps Lock for three seconds** means: nothing else wrote to the drive, carry on. A short press does nothing. The answer counts for that one return: pull the drive again, and the question starts over. No answer means it keeps waiting.
+
+A small program in memory ([`tools/immortal-ask.c`](../tools/immortal-ask.c)) asks the kernel whether that one key is down. It doesn't read what is typed, and it runs only while there is a question.
+
+### Two that look the same
+
+Some enclosures share a serial number. If two running drives both match, it takes neither and waits until one is unplugged.
+
 ## The drive's own cache
 
 Many USB enclosures say "written" while the data is still in the drive's cache. Normally that is fine. Here, a pull takes the power away as well, and the file system would trust data that never arrived.
 
-So a device rule switches that cache to write-through for USB disks, at startup and after each return: "written" then means written. This makes some writes slower. It also relies on the enclosure telling the truth, which can't be verified from here.
+So a device rule switches that cache to write-through, for the system drive only, at startup and after each return: "written" then means written. This makes some writes slower. It also relies on the enclosure telling the truth, which can't be verified from here.
 
 ## Keeping the system patient
 
@@ -91,7 +101,9 @@ systemd restarts a service that gives no sign of life for three minutes. During 
 
 [`tools/immortal-recorder.c`](../tools/immortal-recorder.c) runs only while the drive is out. It is one static program that reads `/proc`: which threads are stuck, since when, and in which file or piece of code. Its report starts out in memory and is saved to `/var/log/immortal` when the drive is back.
 
-The keeper adds its own steps, each with its time: which signal noticed the pull, when the old disk was let go, every candidate and why it was taken or refused, the save number, the write cache, and the port and speed before and after. Then come the kernel's messages about USB, on the same time scale (by the kernel's clock, since the log service is stuck during a pull too), where failed attempts to recognise the drive show up, and the number of reads and writes that were cut off. Serial numbers are left out.
+While the drive is out, `/run/immortal/status` says how it is going, in one line: `on`, `waiting`, `asking` or `refused`, for how long, and how much memory is left. It is in memory, so a terminal that was already open can read it without any program: `echo "$(</run/immortal/status)"` in bash or zsh.
+
+The keeper adds its own steps, each with its time: which signal noticed the pull, when the old disk was let go, every candidate and why it was taken or refused, the save number, the write cache, and the port and speed before and after. Then come the kernel's messages about USB, on the same time scale (from the kernel's own memory, since the log service is stuck during a pull too), where failed attempts to recognise the drive show up, and the number of reads and writes that were cut off. Serial numbers are left out.
 
 **If the drive never comes back, there is no report:** it is in memory, and there is nowhere to save it.
 

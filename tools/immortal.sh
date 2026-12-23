@@ -8,9 +8,19 @@
 # $1: name of the layer, $2: serial number, $3: number of the btrfs partition,
 # $4: where the user's sound server listens.
 K=/run/immortal
+SYS=/sys
 load() { LC_ALL=C "$K/ld.so" --library-path "$@"; }
 layer() { load "$K/lib" "$K/dmsetup" "$@"; }
 say() { [ "$*" = "$said" ] || echo "<4>immortal: $*" >/dev/kmsg; said=$*; }
+# How it is going, for whoever can still read a file. Renamed into place: never half there.
+tell() {
+  [ "$*" != "$told" ] || return 0
+  echo "$*" >"$K/status.new" && "$K/busybox" mv -f "$K/status.new" "$K/status" && told=$*
+}
+memory_left() { # in MB: everything that is new has to fit in it while the drive is out
+  while read -r what free _; do [ "$what" != MemAvailable: ] || { free=$((free / 1024)); return; }; done </proc/meminfo
+  free=unknown
+}
 light() { for led in /sys/class/leds/*::capslock/brightness; do [ -w "$led" ] && echo "$1" >"$led"; done; }
 
 # Does the layer have a disk that works? (Its status says "8:0 A", or F.) Sets $path to
@@ -77,7 +87,8 @@ record() { # note who gets stuck, and on what; like the alarm, it holds nothing 
 }
 
 find_drive() { # the disk with our serial number and size, but not the one that was pulled
-  for disk in /sys/block/sd*; do
+  found=
+  for disk in "$SYS"/block/sd*; do
     # A pulled drive can linger, not running, beside its returned self.
     [ -r "$disk/device/state" ] && read -r state <"$disk/device/state" && [ "$state" = running ] || continue
     [ -z "$gone_seq" ] || { read -r seq <"$disk/diskseq" && [ "$seq" != "$gone_seq" ]; } || continue
@@ -87,14 +98,21 @@ find_drive() { # the disk with our serial number and size, but not the one that 
     while [ "$at" != /sys ] && [ -n "$at" ]; do
       if [ -r "$at/idVendor" ]; then # the USB device itself
         read -r serial <"$at/serial"
-        [ "$serial" = "$1" ] && read -r number <"$disk/dev" && return 0
-        event "${disk##*/}: another drive, its serial number is different"
+        if [ "$serial" != "$1" ]; then
+          event "${disk##*/}: another drive, its serial number is different"
+        elif [ -n "$found" ]; then # cheap enclosures can share a serial number
+          event "${found##*/} and ${disk##*/} look the same: unplug the one that isn't yours"
+          return 1
+        else
+          found=$disk
+        fi
         break
       fi
       at=${at%/*}
     done
   done
-  return 1
+  disk=$found
+  [ -n "$disk" ] && read -r number <"$disk/dev"
 }
 
 # Has anything else written to it meanwhile? btrfs numbers its saves. The number
@@ -122,8 +140,9 @@ note_save() { # partition number
   base=$((save - done_saves)) ours=$id
 }
 
-unchanged() { # partition number
-  [ -n "$1" ] || return 0
+unchanged() { # partition number; 1 is changed, 2 can't be read yet, 3 can't be known
+  [ -n "$1" ] || { why="that needs btrfs"; return 3; }
+  [ -n "$ours" ] || { why="it was pulled before its save number was noted"; return 3; }
   super "/dev/${disk##*/}$1" || return 2
   theirs=$save
   [ "$id" = "$ours" ] && commits || return 1
@@ -146,11 +165,36 @@ alarm() { # "$@" as given to this script: four seconds of beeps; it can fail, or
   beep=$!
 }
 
+# When it can't be known whether the drive was changed, somebody has to say so. Windows,
+# passwords and new programs are all stuck by now; a key held down always works. The
+# answer is for this disk only: pulled again, and the question starts over.
+ask() { # "$@" as given to this script; succeeds once the answer is yes
+  read -r seq <"$disk/diskseq" || return 1
+  if [ "$seq" != "$asked" ]; then
+    stop_asking
+    asked=$seq
+    event "${disk##*/} can't be checked for changes: $why. Asking"
+    "$K/immortal-ask" "$K/answer" &
+    asker=$!
+    alarm "$@"
+  fi
+  say "the drive is back, but can't be checked for changes ($why). If nothing else wrote to it, hold Caps Lock for 3 seconds"
+  [ -s "$K/answer" ] || return 1
+  event "Caps Lock was held: somebody says it's all right"
+}
+stop_asking() {
+  [ -z "$asker" ] || kill "$asker" 2>/dev/null
+  asker= asked=
+  : >"$K/answer"
+}
+
 # Waiting on a pipe nobody writes to, since `sleep` would be a program each time.
 [ -p "$K/tick" ] || "$K/busybox" mkfifo "$K/tick"
 exec 9<>"$K/tick"
+"$K/busybox" mkdir -p "$K/landed"
 
-notes= events= spot= speed= name= out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0
+notes= events= spot= speed= name= out= ours= disk= port= usb= beep= recorder= leaving= gone_seq= our_seq= quiet=0 told= ticked= asker= asked= state=waiting
+tell "starting"
 while :; do
   if [ -z "$out" ]; then
     read -r -t 0.5 -u 9 _
@@ -174,10 +218,11 @@ while :; do
       name=${disk##*/}
       [ -z "$3" ] || [ -n "$ours" ] || note_save "$3" || continue
       read -r our_seq <"$disk/diskseq" && quiet=20
+      tell "on - the drive is in port $spot, $speed Mbit/s"
       continue
     fi
     now
-    out=$up leaving=1 events= from=$spot was=$speed old_name=$name
+    out=$up leaving=1 state=waiting events= from=$spot was=$speed old_name=$name
     light 1
     # A folder for each pull: the next one may come before this one is saved.
     notes=$K/flight/$out
@@ -198,8 +243,15 @@ while :; do
   else
     read -r -t 0.1 -u 9 _
     now
-    light $(((up - out) / 50 % 2 == 0)) # half a second on, half off, like the beeps
+    # Half a second on, half off, like the beeps; quickly while it waits for an answer.
+    if [ "$state" = asking ]; then light $(((up - out) / 10 % 2 == 0)); else light $(((up - out) / 50 % 2 == 0)); fi
   fi
+  case $state in
+    waiting) doing="for the drive" ;;
+    asking) doing="- hold Caps Lock for 3 seconds if nothing else wrote to the drive" ;;
+    refused) doing="- the drive was changed elsewhere. Hold the power button to stop" ;;
+  esac
+  [ "$state $(((up - out) / 100))" = "$ticked" ] || { ticked="$state $(((up - out) / 100))"; memory_left; tell "$state $doing. Out for $(((up - out) / 100)) s, $free MB of memory free"; }
   if [ -n "$leaving" ]; then
     # The pulled disk can look healthy for a while: never go back to that one. (One
     # that only failed, still plugged in, is picked up again below.)
@@ -210,15 +262,17 @@ while :; do
   elif unplugged; then
     gone_seq=$our_seq port=
   fi
-  find_drive "$2" || { say "$waiting"; continue; }
+  find_drive "$2" || { state=waiting; [ -z "$asker" ] || { event "gone again before there was an answer"; stop_asking; }; say "$waiting"; continue; }
   event "${disk##*/}: the same serial number and size"
   unchanged "$3"
   case $? in
-    1) event "REFUSED: changed elsewhere (save $theirs, expected $expected)"
+    0) event "not changed meanwhile: save $theirs, as expected" ;;
+    1) state=refused
+      event "REFUSED: changed elsewhere (save $theirs, expected $expected)"
       say "NOT reconnecting: the drive was changed elsewhere (save $theirs, expected $expected)"; continue ;;
     2) event "its save number can't be read yet"; continue ;;
+    *) state=asking; ask "$@" || continue ;;
   esac
-  if [ -n "$3" ]; then event "not changed meanwhile: save $theirs, as expected"; else event "NOT checked for changes: that needs btrfs"; fi
   for cache in "$disk"/device/scsi_disk/*/cache_type; do echo "write through" >"$cache"; done
   for cache in "$disk"/device/scsi_disk/*/cache_type; do read -r mode <"$cache" && event "write cache: $mode"; done
   swap_table "$1" "1 1 service-time 0 1 1 $number 1" || { event "the layer didn't take the disk; trying again"; continue; }
@@ -232,10 +286,13 @@ while :; do
   if [ "$was" = "$speed" ]; then moved="$moved, $speed Mbit/s"; else moved="$moved, $was -> $speed Mbit/s"; fi
   back="back on $name after $took s ($moved)"
   echo "$back" >"$notes/back.txt"
-  echo "out for $took s, $moved, $old_name -> $name" >"$notes/summary.txt" # with this the folder is ready to be saved
+  echo "out for $took s, $moved, $old_name -> $name" >"$notes/summary.txt"
+  : >"$K/landed/${notes##*/}" # ready to be saved: systemd watches this folder
   say "$back"
   [ -z "$beep" ] || kill "$beep" 2>/dev/null
   [ -z "$recorder" ] || kill "$recorder" 2>/dev/null # it writes its report now
   light 0
+  [ -z "$asker" ] || stop_asking
+  tell "on - the drive is in port $spot, $speed Mbit/s"
   out= beep= recorder= gone_seq= quiet=0
 done

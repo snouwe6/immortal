@@ -26,5 +26,6 @@ How this came to be. It grew inside a private NixOS configuration; the times are
 | 15:53 | The first move to another port on purpose: 6.2 seconds |
 | 15:56 | One more pull, 7.6 seconds, during the same backup |
 | Afternoon | Every pull gets a timeline of its own, with the ports and speeds; `immortal history` and `immortal move` |
+| Evening | It asks before it takes back a drive it can't check, takes neither of two that look the same, and leaves the write cache of other USB drives alone |
 
 What comes next is in the [roadmap](ROADMAP.md).
