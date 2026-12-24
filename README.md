@@ -142,6 +142,12 @@ Then move the cable. Caps Lock blinks until the drive is back, and the desktop m
 
 If the speed changed, it says so: `480 -> 10000 Mbit/s`. That is also a quick way to see whether a port or cable is a fast one.
 
+## Changing partitions
+
+**Don't resize partitions of this drive with GNOME Disks while Immortal is on.** It makes the file system smaller first and then fails at the partition, with `Invalid partition path given: '/dev/dm-4'`. Nothing is lost, but the space in between belongs to nobody. The cause is a bug in libblockdev, which reads the partition's number from the device's name; behind the waiting layer that name is `dm-4` instead of `sda4`. Other changes to partitions there, such as deleting, probably fail too.
+
+Without Immortal the drive has its usual names. For a partition that isn't in use, start the `plain-drive` entry and change it there; for the system's own, start another system from a USB stick. Mount points in `immortal.partitions` go by number, so adjust them if the numbers change.
+
 ## The rescue screen
 
 ```nix
