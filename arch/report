@@ -1,0 +1,33 @@
+#!/bin/bash
+# Writes what happened during a pull to /var/log/immortal, once the drive is back.
+# The same as in modules/immortal.nix.
+set -e
+mkdir -p /var/log/immortal
+cd /var/log/immortal
+for mark in /run/immortal/landed/*; do
+  [ -e "$mark" ] || continue
+  notes=/run/immortal/flight/$(basename "$mark")
+  began=$(cat "$notes/began")
+  # The recorder watches for two more seconds, to see everything wake up.
+  for _ in $(seq 80); do [ -s "$notes/report.txt" ] && break; sleep 0.1; done
+  # Straight from the kernel: the log service is stuck during a pull too, and
+  # what it reads afterwards gets the time of that moment.
+  dmesg --color=never >"$notes/around.txt"
+  awk -v last="$(cat "$notes/back.txt")" -v took="$(awk '/the layer carries on/ { print $1 }' "$notes/events.txt")" -f /usr/lib/immortal/one-pull.awk "$notes/around.txt" >"$notes/kernel.txt"
+  {
+    echo "Summary: $(cat "$notes/summary.txt")"
+    printf '\nWhat happened, in seconds since it was noticed:\n'
+    cat "$notes/events.txt"
+    printf '\nWhat the kernel said about USB and the drive:\n'
+    # Not every single read that was cut off, only how many.
+    grep -E ' usb [0-9]|usb-storage|uas|immortal:|multipath|BTRFS|Attached SCSI' "$notes/kernel.txt" | grep -vE 'tag#|SerialNumber:' | tail -n 60 || true
+    echo "Reads and writes that were cut off, and tried again: $(grep -c 'I/O error, dev sd' "$notes/kernel.txt" || true)"
+    printf '\nWho had to wait. '
+    # The recorder doesn't know the time zone.
+    if [ -s "$notes/report.txt" ]; then sed "1s/@[0-9]*/$(date -d "@$began" '+%F %T')/" "$notes/report.txt"; else echo "Not recorded."; fi
+  } >"$notes/whole.txt"
+  name=$(date -d "@$began" +%F_%H-%M-%S)
+  cp "$notes/whole.txt" "$name.new" && mv "$name.new" "$name.txt"
+  rm -r "$notes" "$mark"
+done
+ls -1 | head -n -20 | while read -r old; do rm -- "$old"; done

@@ -1,0 +1,15 @@
+[Unit]
+Description=Reattach the system drive if nothing else can
+ConditionKernelCommandLine=immortal
+[Service]
+ExecStart=/usr/lib/immortal/start
+WorkingDirectory=/run
+PrivateMounts=yes
+# The log is on the drive: one line to it could block the rescue.
+StandardOutput=null
+StandardError=null
+Restart=on-failure
+OOMScoreAdjust=-1000
+MemorySwapMax=0
+[Install]
+WantedBy=multi-user.target

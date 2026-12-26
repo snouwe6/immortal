@@ -1,0 +1,9 @@
+[Unit]
+Description=Which drive to wait for
+DefaultDependencies=no
+ConditionKernelCommandLine=immortal
+Before=systemd-udevd.service systemd-udev-trigger.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/immortal/conf

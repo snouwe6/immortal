@@ -1,0 +1,7 @@
+[Unit]
+Description=Notice when a pull is over
+ConditionKernelCommandLine=immortal
+[Path]
+DirectoryNotEmpty=/run/immortal/landed
+[Install]
+WantedBy=multi-user.target

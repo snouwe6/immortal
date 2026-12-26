@@ -1,0 +1,5 @@
+[Unit]
+Description=Keep the report of the last pull
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/immortal/report

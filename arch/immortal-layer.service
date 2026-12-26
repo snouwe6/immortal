@@ -1,0 +1,13 @@
+[Unit]
+Description=Hold the system drive
+DefaultDependencies=no
+ConditionKernelCommandLine=immortal
+After=immortal-conf.service systemd-udevd.service
+Before=sysinit.target initrd-root-device.target
+Conflicts=initrd-switch-root.target shutdown.target
+Before=initrd-switch-root.target shutdown.target
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStartPre=/usr/bin/modprobe -a dm-multipath dm-service-time
+ExecStart=/usr/bin/multipathd -d -s

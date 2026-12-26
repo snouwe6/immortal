@@ -1,0 +1,8 @@
+#!/bin/bash
+# Waiting looks like hanging: systemd would stop these after three minutes, and logind is what
+# holds the login session. Only when the system can wait.
+[[ " $(</proc/cmdline)" == *" immortal="* ]] || exit 0
+for name in journald logind machined oomd timesyncd udevd; do
+  mkdir -p "$1/systemd-$name.service.d"
+  printf '[Service]\nWatchdogSec=0\n' >"$1/systemd-$name.service.d/immortal.conf"
+done

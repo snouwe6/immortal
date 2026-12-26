@@ -1,0 +1,33 @@
+#!/bin/bash
+# How it is going, and what happened. The same as in modules/immortal.nix.
+reports=/var/log/immortal
+case "${1:-status}" in
+  status)
+    if systemctl is-active -q immortal; then echo "Immortal is $(</run/immortal/status)."
+    else echo "Immortal is OFF."; fi
+    echo "Pulls on record: $(ls -1 $reports 2>/dev/null | wc -l). Last one: $(ls -1 $reports 2>/dev/null | tail -1)"
+    journalctl -k -b -q -o short --no-pager -t immortal 2>/dev/null | tail -4 ;;
+  report) # the last pull, or the one you name
+    name=${2:-$(ls -1 $reports 2>/dev/null | tail -1)}
+    [ -n "$name" ] || { echo "No pulls recorded yet."; exit; }
+    exec ${PAGER:-less} "$reports/$name" ;;
+  reports) ls -1 $reports 2>/dev/null ;;
+  history) # one line for each pull
+    for f in $reports/*.txt; do
+      [ -e "$f" ] || { echo "No pulls recorded yet."; break; }
+      read -r first <"$f"
+      at=$(basename "$f" .txt); time=${at#*_}
+      echo "${at%_*} ${time//-/:}  ${first#Summary: }"
+    done ;;
+  move) # before moving the cable on purpose
+    systemctl is-active -q immortal || { echo "Immortal is OFF. Don't unplug the drive."; exit 1; }
+    echo "Saving everything to the drive..."
+    sync
+    echo "Saved. Now move the cable to the other port, within a minute or so."
+    echo "Caps Lock blinks until the drive is back. Afterwards: immortal history" ;;
+  beep) # hear the alarm without pulling anything
+    cd /run/immortal/beep || exit
+    export PIPEWIRE_MODULE_DIR=$PWD SPA_PLUGIN_DIR=$PWD PIPEWIRE_CONFIG_DIR=$PWD
+    exec ../ld.so --library-path . ./immortal-beep ;;
+  *) echo "usage: immortal [status | move | history | report [name] | reports | beep]"; exit 2 ;;
+esac

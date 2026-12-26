@@ -1,0 +1,48 @@
+#!/bin/bash
+# Fills /run (memory) with the keeper and everything it uses, and becomes the keeper.
+set -e
+K=/run/immortal here=/usr/lib/immortal
+libraries() { ldd "$@" | sed -n 's|.* => \(/[^ ]*\).*|\1|p' | sort -u; }
+mkdir -p $K/lib && cd $K
+cp -f /usr/bin/busybox /usr/bin/dmsetup $here/immortal-recorder $here/immortal-ask $here/keeper.sh .
+cp -fL /usr/lib/ld-linux-x86-64.so.2 ld.so
+libraries /usr/bin/dmsetup | xargs cp -fLt lib
+# The parts of PipeWire a beep needs, all in one folder. Without them it is silent, nothing worse.
+if [ -d /usr/lib/pipewire-0.3 ]; then
+  mkdir -p beep/{support,audioconvert}
+  cp -f $here/immortal-beep /usr/lib/pipewire-0.3/libpipewire-module-{protocol-native,client-node,adapter}.so beep/
+  cp -f /usr/lib/spa-0.2/support/libspa-support.so beep/support/
+  cp -f /usr/lib/spa-0.2/audioconvert/libspa-audioconvert.so beep/audioconvert/
+  libraries beep/immortal-beep beep/*.so beep/*/*.so | xargs cp -fLt beep
+  cat >beep/client.conf <<'M'
+context.properties = { log.level = 0 }
+context.spa-libs = {
+  audio.convert.* = audioconvert/libspa-audioconvert
+  support.* = support/libspa-support
+}
+context.modules = [
+  { name = libpipewire-module-protocol-native }
+  { name = libpipewire-module-client-node }
+  { name = libpipewire-module-adapter }
+]
+M
+fi || true
+
+# The drive under the layer, its serial number, and which partition the system is on.
+layer=$(readlink -f /dev/mapper/system)
+disk=$(ls "/sys/block/${layer##*/}/slaves" | head -1)
+at=$(readlink -f "/sys/block/$disk/device")
+until [ -r "$at/idVendor" ] || [ "$at" = / ]; do at=$(dirname "$at"); done
+serial=$(<"$at/serial")
+root=$(findmnt -no SOURCE /) root=${root%%[*} part=
+[ "$(findmnt -no FSTYPE /)" != btrfs ] || part=${root##*-part}
+# Many bridges say "written" while it is still in their cache, and a pull empties that.
+for cache in "/sys/block/$disk"/device/scsi_disk/*/cache_type; do echo "write through" >"$cache"; done
+person=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { print $3; exit }')
+
+# Only /dev, /sys, /proc and /run exist in there; /run holds the keeper itself.
+for d in dev sys proc run; do
+  ./busybox mkdir -p $d
+  ./busybox mount --rbind /$d $K/$d
+done
+exec ./busybox chroot $K /busybox sh $K/keeper.sh system "$serial" "$part" "/run/user/$person" ""

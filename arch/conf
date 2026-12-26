@@ -1,0 +1,37 @@
+#!/bin/bash
+# Names the one drive the layer is for, as the kernel line says (immortal=ID). In /run, so the
+# system still finds it after the start image is gone.
+read -ra words </proc/cmdline
+for word in "${words[@]}"; do [[ $word != immortal=* ]] || id=${word#immortal=}; done
+[[ -n $id ]] || exit 1
+pattern=$id
+for sign in '\' . + '*' '?' '(' ')' '[' ']' '{' '}' '^' '$' '|'; do pattern=${pattern//"$sign"/"\\$sign"}; done
+cat >/run/multipath.conf <<M
+defaults {
+  user_friendly_names no
+  allow_usb_devices yes     # it skips them otherwise
+  find_multipaths no
+  no_path_retry queue       # wait for the drive, however long
+  queue_without_daemon yes  # it only sets things up; the keeper takes over
+  flush_on_last_del never   # keep the layer when its only drive is gone
+  deferred_remove no
+  polling_interval 1
+  max_polling_interval 2
+  path_checker tur
+}
+blacklist {
+  devnode ".*"
+  wwid ".*"                 # other drives are none of our business
+}
+blacklist_exceptions {
+  devnode "^sd[a-z]+$"
+  wwid "^$pattern$"
+  property ".*"
+}
+multipaths {
+  multipath {
+    wwid "$id"
+    alias system
+  }
+}
+M

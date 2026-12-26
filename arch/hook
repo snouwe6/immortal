@@ -1,0 +1,18 @@
+#!/bin/bash
+# mkinitcpio: the layer under the system drive. It sleeps unless the kernel line says immortal=.
+build() {
+  map add_module dm-mod dm-multipath dm-service-time
+  map add_binary bash modprobe multipath multipathd kpartx dmsetup /usr/lib/udev/kpartx_id
+  local file
+  for file in /usr/lib/multipath/lib{checktur,checkdirectio,prioconst,priosysfs}.so \
+    /usr/lib/udev/rules.d/{10-dm,13-dm-disk,95-dm-notify,11-dm-mpath,11-dm-parts,56-multipath,66-kpartx}.rules; do
+    add_file "$file"
+  done
+  add_binary /usr/lib/immortal/conf
+  add_symlink /etc/multipath.conf /run/multipath.conf
+  map add_systemd_unit immortal-conf.service immortal-layer.service
+  for file in immortal-conf immortal-layer; do
+    add_symlink "/usr/lib/systemd/system/sysinit.target.wants/$file.service" "../$file.service"
+  done
+}
+help() { echo "Lets the system wait when its USB drive is pulled out. Needs the systemd hook, and immortal=ID on the kernel line."; }
